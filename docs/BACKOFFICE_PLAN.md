@@ -27,7 +27,7 @@ Everything here is internal: no public links, no indexing, no caching.
 - Scope the existing global `CORS(app)` away from `/backoffice*` (no wildcard
   CORS on admin responses). Backoffice responses add: `Cache-Control: no-store`,
   `X-Robots-Tag: noindex, nofollow`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and a CSP
+  `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`, and a CSP
   allowing only self/inline styles + the font origin, with
   `frame-ancestors 'none'; form-action 'self'; base-uri 'none'`.
 - Gate and hardening apply only to `/backoffice*`; health checks and public
@@ -51,9 +51,11 @@ Everything here is internal: no public links, no indexing, no caching.
   injectable clock) to avoid mail-bombing from a leaked session.
 - Backoffice responses (including 404 when disabled) send `X-Robots-Tag:
   noindex, nofollow`, `Cache-Control: no-store`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and the
-  CSP described above. Unauthenticated requests to internal pages redirect to
-  `/backoffice/login`.
+  `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`, and the
+  CSP described above (`same-origin`, not `no-referrer`: Chromium turns form
+  POST `Origin` into `null` under `no-referrer`, which trips the same-origin
+  check; `same-origin` still sends no referrer to other origins).
+  Unauthenticated requests to internal pages redirect to `/backoffice/login`.
 
 ### Test emails
 - `GET /backoffice` redirects to `/backoffice/emails` when authenticated.

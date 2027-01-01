@@ -200,6 +200,13 @@ def test_login_origin_and_referer_mismatch_400(client):
     )
     assert evil_referer.status_code == 400
 
+    null_origin = client.post(
+        "/backoffice/login",
+        data={"password": TEST_PASSWORD, "csrf_token": token},
+        headers={"Origin": "null"},
+    )
+    assert null_origin.status_code == 400
+
     ok = client.post(
         "/backoffice/login",
         data={"password": TEST_PASSWORD, "csrf_token": token},
