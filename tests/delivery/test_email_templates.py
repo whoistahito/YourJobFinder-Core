@@ -155,7 +155,9 @@ def test_action_emails_carry_the_site_cta_and_brand():
 
     nudge = get_signup_nudge_message()
     assert 'href="https://yourjobfinder.website"' in nudge
-    assert "Set up job alerts" in nudge
+    assert "Set up a search profile" in nudge
+    assert "job-alert subscription" not in nudge
+    assert "Set up job alerts" not in nudge
     assert "#006BD2" in nudge
     assert "Your job search on autopilot." in nudge
     assert "One email a day" not in nudge

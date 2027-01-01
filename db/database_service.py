@@ -1,13 +1,70 @@
-from db.models import User, SentEmail, Skill, Experience, Education
+from db.models import (
+    User, SentEmail, Skill, Experience, Education, UserSession, SearchProfileAlias,
+)
 from extension import db
 from sqlalchemy import func
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
 import uuid
+
+SESSION_COOKIE_NAME = "yjf_session"
+SESSION_TTL_DAYS = 30
+SESSION_MAX_AGE = 30 * 24 * 60 * 60
 
 
 def _utcnow() -> datetime:
     # naive UTC so comparisons match the naive DateTime column
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+class SessionManager:
+    def create_session(self, email):
+        normalized = (email or "").strip().lower()
+        raw = secrets.token_urlsafe(32)
+        created = _utcnow()
+        db.session.add(UserSession(
+            token_hash=_hash_token(raw),
+            email=normalized,
+            created_at=created,
+            expires_at=created + timedelta(days=SESSION_TTL_DAYS),
+        ))
+        db.session.commit()
+        return raw
+
+    def get_session(self, raw_token):
+        if not raw_token:
+            return None
+        row = UserSession.query.filter_by(token_hash=_hash_token(raw_token)).first()
+        if row is None:
+            return None
+        if row.expires_at <= _utcnow():
+            db.session.delete(row)
+            db.session.commit()
+            return None
+        return row
+
+    def delete_session(self, raw_token):
+        if not raw_token:
+            return False
+        row = UserSession.query.filter_by(token_hash=_hash_token(raw_token)).first()
+        if row is None:
+            return False
+        db.session.delete(row)
+        db.session.commit()
+        return True
+
+    def delete_sessions_for_email(self, email):
+        normalized = (email or "").strip().lower()
+        count = (UserSession.query
+                 .filter(func.lower(UserSession.email) == normalized)
+                 .delete(synchronize_session=False))
+        db.session.commit()
+        return count
 
 
 class UserManager:
@@ -96,8 +153,10 @@ class UserManager:
         return User.query.filter_by(is_confirmed=True).all()
 
     def get_notified_users(self):
-        """Confirmed and active users eligible for the daily digest."""
-        return User.query.filter_by(is_confirmed=True, is_active=True).all()
+        """Confirmed, active users whose digest is not paused."""
+        return User.query.filter_by(
+            is_confirmed=True, is_active=True, digest_paused=False
+        ).all()
 
     def set_user_active(self, user_id, active):
         """Set a user's digest eligibility; returns the user or None."""
@@ -109,6 +168,122 @@ class UserManager:
             user.is_active = target
             db.session.commit()
         return user
+
+    def set_digest_paused(self, user_id, paused):
+        """Set a user's digest pause; returns the user or None."""
+        user = self.get_user(user_id)
+        if not user:
+            return None
+        target = bool(paused)
+        if user.digest_paused != target:
+            user.digest_paused = target
+            db.session.commit()
+        return user
+
+    def get_account_profiles(self, email):
+        """All Search Profiles sharing an email, newest first."""
+        return self.find_users_by_email(email)
+
+    def profile_collision_exists(self, email, position, location, exclude_user_id=None):
+        query = User.query.filter(
+            func.lower(User.email) == (email or "").strip().lower(),
+            User.position == position,
+            User.location == location,
+        )
+        if exclude_user_id is not None:
+            query = query.filter(User.id != exclude_user_id)
+        return query.first() is not None
+
+    def update_profile(self, user_id, *, position, location, job_type,
+                       country_code=None, skills=None, experiences=None,
+                       educations=None):
+        """Persist edited Search Profile fields; re-key history on role/location change."""
+        user = self.get_user(user_id)
+        if user is None:
+            return None
+        old_position, old_location = user.position, user.location
+        user.position = position
+        user.location = location
+        user.job_type = job_type
+        user.country_code = country_code
+        if skills is not None:
+            user.skills = [Skill(skill=s) for s in skills]
+        if experiences is not None:
+            user.experiences = [Experience(experience=e) for e in experiences]
+        if educations is not None:
+            user.educations = [Education(education=e) for e in educations]
+
+        if old_position != position or old_location != location:
+            self._rekey_sent_email(user.email, old_position, old_location, position, location)
+            self._record_alias(user, old_position, old_location)
+
+        db.session.commit()
+        return user
+
+    def _rekey_sent_email(self, email, old_position, old_location,
+                          new_position, new_location):
+        rows = SentEmail.query.filter_by(
+            email=email, position=old_position, location=old_location
+        ).all()
+        for row in rows:
+            target = SentEmail.query.filter_by(
+                email=email, job_url=row.job_url,
+                position=new_position, location=new_location,
+            ).first()
+            if target is not None:
+                db.session.delete(row)
+            else:
+                row.position = new_position
+                row.location = new_location
+
+    def _record_alias(self, user, old_position, old_location):
+        normalized = (user.email or "").strip().lower()
+        existing = SearchProfileAlias.query.filter(
+            func.lower(SearchProfileAlias.email) == normalized,
+            SearchProfileAlias.position == old_position,
+            SearchProfileAlias.location == old_location,
+        ).first()
+        if existing is not None:
+            existing.user_id = user.id
+            return
+        db.session.add(SearchProfileAlias(
+            user_id=user.id,
+            email=user.email,
+            position=old_position,
+            location=old_location,
+            created_at=_utcnow(),
+        ))
+
+    def resolve_profile(self, email, position, location):
+        """Resolve a legacy (email, position, location) triple, live profile first."""
+        normalized = (email or "").strip().lower()
+        live = (User.query
+                .filter(func.lower(User.email) == normalized,
+                        User.position == position,
+                        User.location == location)
+                .order_by(User.created_at.desc())
+                .first())
+        if live is not None:
+            return live
+        alias = (SearchProfileAlias.query
+                 .filter(func.lower(SearchProfileAlias.email) == normalized,
+                         SearchProfileAlias.position == position,
+                         SearchProfileAlias.location == location)
+                 .order_by(SearchProfileAlias.created_at.desc())
+                 .first())
+        if alias is None:
+            return None
+        return self.get_user(alias.user_id)
+
+    def delete_profile(self, user_id):
+        """Delete a Search Profile and its children/aliases; returns its email."""
+        user = self.get_user(user_id)
+        if user is None:
+            return None
+        email = user.email
+        db.session.delete(user)
+        db.session.commit()
+        return email
 
 
 class UserEmailManager:

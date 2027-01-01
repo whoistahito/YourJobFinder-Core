@@ -342,7 +342,8 @@ def create_job_card(row, index: Optional[int] = None):
 </table>'''
 
 
-def get_html_template(html_content, email, position, location, *, unsubscribe_url=None):
+def get_html_template(html_content, email, position, location, *,
+                      unsubscribe_url=None, user_id=None):
     """Daily matches email containing job cards.
 
     Args:
@@ -351,6 +352,7 @@ def get_html_template(html_content, email, position, location, *, unsubscribe_ur
         position: Target position string.
         location: Target location string.
         unsubscribe_url: Optional override for the footer Unsubscribe href.
+        user_id: Search Profile id; when set, the unsubscribe link targets it.
     """
     position_txt = _esc(position or "your role")
     location_txt = _esc(location or "")
@@ -371,16 +373,19 @@ def get_html_template(html_content, email, position, location, *, unsubscribe_ur
   <td class="sm-px" style="padding:24px 36px 2px 36px;">{html_content}</td>
 </tr>'''
 
-    unsub_query = urllib.parse.urlencode({
-        "email": email or "",
-        "position": position or "",
-        "location": location or "",
-    })
-    unsubscribe_href = (
-        unsubscribe_url
-        if unsubscribe_url is not None
-        else f"{UNSUBSCRIBE_URL}?{unsub_query}"
-    )
+    if unsubscribe_url is not None:
+        unsubscribe_href = unsubscribe_url
+    elif user_id:
+        unsubscribe_href = (
+            f"{UNSUBSCRIBE_URL}?{urllib.parse.urlencode({'sub': user_id})}"
+        )
+    else:
+        unsub_query = urllib.parse.urlencode({
+            "email": email or "",
+            "position": position or "",
+            "location": location or "",
+        })
+        unsubscribe_href = f"{UNSUBSCRIBE_URL}?{unsub_query}"
     footer = _site_footer(
         links=[
             ("Unsubscribe", unsubscribe_href),
@@ -395,7 +400,7 @@ def get_html_template(html_content, email, position, location, *, unsubscribe_ur
     return _document(
         "Your job matches \u00b7 Your Job Finder",
         _framed_card(inner),
-        preheader=f"Your matches for {position or 'your alert'}, filtered against your profile.",
+        preheader=f"Your matches for {position or 'your search profile'}, filtered against your search profile.",
     )
 
 
@@ -443,8 +448,8 @@ def get_signup_nudge_message():
     """Sent to login attempts from unknown emails: no account leak, just a nudge."""
     return _action_email(
         "We don't have this email yet",
-        "There is no job-alert subscription for this address. Set one up on the site: "
+        "There is no search profile for this address. Set one up on the site: "
         "tell us your role, job type and location and we scan for matches daily.",
         SITE_URL,
-        "Set up job alerts \u2197",
+        "Set up a search profile \u2197",
     )

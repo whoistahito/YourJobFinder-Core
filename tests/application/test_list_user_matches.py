@@ -23,6 +23,24 @@ class InMemoryJobMatchRepository(JobMatchRepository):
         self._rows.append(matched_job)
         return matched_job
 
+    def update_status(self, user_id: str, match_id: int, status: str):
+        for i, match in enumerate(self._rows):
+            if match.id == match_id and match.user_id == user_id:
+                updated = MatchedJob(
+                    id=match.id, user_id=match.user_id, title=match.title,
+                    company=match.company, location=match.location,
+                    job_url=match.job_url, date_posted=match.date_posted,
+                    score=match.score, created_at=match.created_at, status=status,
+                )
+                self._rows[i] = updated
+                return updated
+        return None
+
+    def delete_for_user(self, user_id: str) -> int:
+        before = len(self._rows)
+        self._rows = [m for m in self._rows if m.user_id != user_id]
+        return before - len(self._rows)
+
 
 def _mk(mid, score):
     return MatchedJob(
@@ -84,5 +102,5 @@ def test_unknown_user_returns_empty_list():
 def test_repository_is_the_port_not_the_implementation() -> None:
     """If JobMatchRepository stops being an interface, this test yells."""
     # Abstract methods must not have a body the implementation inherits.
-    for name in ("list_for_user", "save"):
+    for name in ("list_for_user", "save", "update_status", "delete_for_user"):
         assert getattr(JobMatchRepository, name).__isabstractmethod__ is True

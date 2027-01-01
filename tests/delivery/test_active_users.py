@@ -28,7 +28,8 @@ def _signup(app):
     with patch("infrastructure.app_factory.send_welcome_email"):
         resp = app.test_client().post("/user", json=SIGNUP)
     assert resp.status_code == 201
-    return resp.get_json()["user_id"]
+    with app.app_context():
+        return UserManager().find_users_by_email(SIGNUP["email"])[0].id
 
 
 def _update(app, uid, *, confirmed=None, active=None):
@@ -41,7 +42,7 @@ def _update(app, uid, *, confirmed=None, active=None):
         db.session.commit()
 
 
-def test_duplicate_signup_of_inactive_user_returns_existing_id_and_stays_inactive():
+def test_duplicate_signup_of_inactive_user_does_not_expose_id_or_reactivate():
     app = _app()
     uid = _signup(app)
     with app.app_context():
@@ -51,7 +52,8 @@ def test_duplicate_signup_of_inactive_user_returns_existing_id_and_stays_inactiv
         resp = app.test_client().post("/user", json=SIGNUP)
 
     assert resp.status_code == 201
-    assert resp.get_json()["user_id"] == uid
+    assert resp.get_json() == {"message": "User added successfully!"}
+    assert "user_id" not in resp.get_json()
     assert welcome.call_count == 0
     with app.app_context():
         user = UserManager().get_user(uid)
@@ -80,6 +82,7 @@ def test_inactive_confirmed_user_can_login_and_reach_dashboard_endpoints():
     auth = client.get(f"/auth/{token}")
     assert auth.status_code == 302
     assert auth.headers["Location"] == f"https://yourjobfinder.website/dashboard/{uid}"
+    assert "yjf_session=" in auth.headers.get("Set-Cookie", "")
 
     profile = client.get(f"/users/{uid}/profile")
     assert profile.status_code == 200
@@ -102,6 +105,7 @@ def test_confirming_inactive_user_keeps_it_inactive_and_out_of_digest():
 
     resp = app.test_client().get(f"/confirm/{token}")
     assert resp.status_code == 302
+    assert "yjf_session=" in resp.headers.get("Set-Cookie", "")
 
     with app.app_context():
         um = UserManager()

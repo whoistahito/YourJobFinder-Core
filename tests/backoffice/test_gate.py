@@ -73,7 +73,12 @@ def test_public_routes_work_when_backoffice_disabled(make_app):
     app = make_app(backoffice_password="")
     client = HttpsClient(app)
 
-    response = client.get("/users/missing/profile")
+    health = client.get("/users/_health/matches")
+    assert health.status_code == 200
+    assert health.get_json() == {
+        "user_id": "_health", "email": None, "matches": [],
+    }
 
-    assert response.status_code == 404
-    assert response.get_json() == {"message": "Unknown user"}
+    gated = client.get("/users/missing/profile")
+    assert gated.status_code == 401
+    assert gated.get_json() == {"message": "Authentication required"}

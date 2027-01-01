@@ -75,3 +75,47 @@ def test_empty_user_id_returns_empty_list():
         repo = SqlAlchemyJobMatchRepository(db)
         repo.save(_mk(1, user_id="u-1"))
         assert repo.list_for_user("") == []
+
+
+def test_status_defaults_to_new_and_round_trips():
+    import pytest
+
+    app = create_app(db_uri="sqlite:///:memory:")
+    with app.app_context():
+        db.create_all()
+        repo = SqlAlchemyJobMatchRepository(db)
+        saved = repo.save(_mk(1))
+        assert saved.status == "new"
+        assert repo.list_for_user("u-1")[0].status == "new"
+
+        changed = repo.update_status("u-1", 1, "saved")
+        assert changed is not None
+        assert changed.id == 1
+        assert changed.status == "saved"
+        assert repo.list_for_user("u-1")[0].status == "saved"
+
+        archived = repo.update_status("u-1", 1, "archived")
+        assert archived.status == "archived"
+
+        assert repo.update_status("u-1", 999, "saved") is None
+        assert repo.update_status("u-2", 1, "saved") is None
+        with pytest.raises(ValueError):
+            repo.update_status("u-1", 1, "bogus")
+
+
+def test_delete_for_user_removes_only_that_users_matches():
+    app = create_app(db_uri="sqlite:///:memory:")
+    with app.app_context():
+        db.create_all()
+        repo = SqlAlchemyJobMatchRepository(db)
+        repo.save(_mk(1, user_id="u-1"))
+        repo.save(_mk(2, user_id="u-1"))
+        repo.save(_mk(3, user_id="u-2"))
+
+        removed = repo.delete_for_user("u-1")
+
+        assert removed == 2
+        assert repo.list_for_user("u-1") == []
+        assert len(repo.list_for_user("u-2")) == 1
+        assert repo.delete_for_user("u-1") == 0
+        assert repo.delete_for_user("") == 0

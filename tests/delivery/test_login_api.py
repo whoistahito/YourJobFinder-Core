@@ -72,10 +72,16 @@ def test_confirmed_user_gets_single_use_link_to_their_dashboard():
     first = client.get(f"/auth/{token}")
     assert first.status_code == 302
     assert first.headers["Location"] == f"https://yourjobfinder.website/dashboard/{uid}"
+    cookie = first.headers.get("Set-Cookie", "")
+    assert cookie.startswith("yjf_session=")
+    for attr in ("HttpOnly", "Secure", "Path=/", "SameSite=Lax", "Max-Age=2592000"):
+        assert attr.lower() in cookie.lower(), f"missing {attr} in {cookie}"
+    assert "domain=" not in cookie.lower()
 
     replay = client.get(f"/auth/{token}")
     assert replay.status_code == 302
     assert replay.headers["Location"] == "https://yourjobfinder.website/login?state=expired"
+    assert "Set-Cookie" not in replay.headers
 
 
 def test_expired_link_rejects_and_clears_the_token():
@@ -87,6 +93,7 @@ def test_expired_link_rejects_and_clears_the_token():
             uid, "tok", dt.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1))
     resp = app.test_client().get("/auth/tok")
     assert resp.headers["Location"] == "https://yourjobfinder.website/login?state=expired"
+    assert "Set-Cookie" not in resp.headers
 
 
 def test_unknown_or_used_token_redirects_to_login_error():
@@ -94,6 +101,40 @@ def test_unknown_or_used_token_redirects_to_login_error():
     resp = app.test_client().get("/auth/never-minted")
     assert resp.status_code == 302
     assert resp.headers["Location"] == "https://yourjobfinder.website/login?state=expired"
+    assert "Set-Cookie" not in resp.headers
+
+
+def test_confirm_sets_session_cookie_and_redirects():
+    app = _app()
+    uid, confirm_token = _signup(app)
+    resp = app.test_client().get(f"/confirm/{confirm_token}")
+    assert resp.status_code == 302
+    assert resp.headers["Location"] == (
+        f"https://yourjobfinder.website/confirm-email/success?uid={uid}"
+    )
+    cookie = resp.headers.get("Set-Cookie", "")
+    assert cookie.startswith("yjf_session=")
+    for attr in ("HttpOnly", "Secure", "Path=/", "SameSite=Lax", "Max-Age=2592000"):
+        assert attr.lower() in cookie.lower(), f"missing {attr} in {cookie}"
+    assert "domain=" not in cookie.lower()
+
+
+def test_invalid_confirm_redirects_to_error_without_cookie():
+    app = _app()
+    resp = app.test_client().get("/confirm/nope")
+    assert resp.status_code == 302
+    assert resp.headers["Location"] == "https://yourjobfinder.website/confirm-email/error"
+    assert "Set-Cookie" not in resp.headers
+
+
+def test_login_uniform_message_is_glossary_friendly():
+    app = _app()
+    with patch("infrastructure.app_factory.send_welcome_email"), \
+         patch("infrastructure.app_factory.send_email"):
+        resp = app.test_client().post("/login", json={"email": "nobody@x.dev"})
+    assert resp.get_json()["message"] == (
+        "If that email has an account, we sent a sign-in or confirmation link. Check your inbox."
+    )
 
 
 def test_registered_but_unconfirmed_user_gets_confirmation_resent():

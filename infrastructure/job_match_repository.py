@@ -25,6 +25,7 @@ class OrmMatchedJob(db.Model):
     job_url = db.Column(db.String, nullable=False)
     date_posted = db.Column(db.String, nullable=True)
     score = db.Column(db.Integer, nullable=True)  # 0–100 or NULL when matcher skipped
+    status = db.Column(db.String(16), nullable=False, default="new")
     created_at = db.Column(
         db.DateTime, nullable=False,
         default=lambda: datetime.now(timezone.utc),
@@ -42,6 +43,7 @@ def to_domain(orm: OrmMatchedJob) -> MatchedJob:
         date_posted=orm.date_posted,
         score=orm.score,
         created_at=orm.created_at,
+        status=orm.status,
     )
 
 
@@ -73,7 +75,29 @@ class SqlAlchemyJobMatchRepository(JobMatchRepository):
             date_posted=matched_job.date_posted,
             score=matched_job.score,
             created_at=matched_job.created_at,
+            status=matched_job.status,
         )
         self._db.session.add(orm)
         self._db.session.commit()
         return to_domain(orm)
+
+    def update_status(self, user_id: str, match_id: int, status: str) -> Optional[MatchedJob]:
+        if status not in {"new", "saved", "archived"}:
+            raise ValueError(f"invalid status: {status!r}")
+        orm = (self._db.session.query(OrmMatchedJob)
+               .filter_by(id=match_id, user_id=user_id)
+               .first())
+        if orm is None:
+            return None
+        orm.status = status
+        self._db.session.commit()
+        return to_domain(orm)
+
+    def delete_for_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        count = (self._db.session.query(OrmMatchedJob)
+                 .filter_by(user_id=user_id)
+                 .delete(synchronize_session=False))
+        self._db.session.commit()
+        return count

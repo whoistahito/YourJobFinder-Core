@@ -15,6 +15,7 @@ class User(db.Model):
     is_new = db.Column(db.Boolean, nullable=False, default=True)
     is_confirmed = db.Column(db.Boolean, nullable=False, default=False)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+    digest_paused = db.Column(db.Boolean, nullable=False, default=False)
     confirmation_token = db.Column(db.String, nullable=True)
     login_token = db.Column(db.String, nullable=True)
     login_token_expires_at = db.Column(db.DateTime, nullable=True)
@@ -26,6 +27,7 @@ class User(db.Model):
     skills = db.relationship('Skill', backref='user', lazy=True, cascade="all, delete-orphan")
     experiences = db.relationship('Experience', backref='user', lazy=True, cascade="all, delete-orphan")
     educations = db.relationship('Education', backref='user', lazy=True, cascade="all, delete-orphan")
+    aliases = db.relationship('SearchProfileAlias', backref='user', lazy=True, cascade="all, delete-orphan")
 
 
 class Skill(db.Model):
@@ -57,3 +59,25 @@ class SentEmail(db.Model):
     position = db.Column(db.String, primary_key=True)
     location = db.Column(db.String, primary_key=True)
     sent_at = db.Column(db.DateTime, nullable=True)
+
+
+class UserSession(db.Model):
+    __tablename__ = 'user_sessions'
+    token_hash = db.Column(db.String(64), primary_key=True)
+    email = db.Column(db.String, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+
+
+class SearchProfileAlias(db.Model):
+    __tablename__ = 'search_profile_aliases'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False, index=True)
+    email = db.Column(db.String, nullable=False)
+    position = db.Column(db.String, nullable=False)
+    location = db.Column(db.String, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint('email', 'position', 'location', name='_search_profile_alias_uc'),
+    )

@@ -23,6 +23,7 @@ def test_upgrade_backfills_default_and_downgrade_preserves_rows(tmp_path):
     with app.app_context():
         db.create_all()
         db.session.execute(text("ALTER TABLE users DROP COLUMN is_active"))
+        db.session.execute(text("ALTER TABLE users DROP COLUMN digest_paused"))
         db.session.execute(text("""
             INSERT INTO users (
                 id, email, position, location, job_type, country_code,
@@ -49,7 +50,8 @@ def test_upgrade_backfills_default_and_downgrade_preserves_rows(tmp_path):
         db.session.remove()
 
         stamp(directory=MIGRATIONS_DIR, revision="j0k1l2m3n4o5")
-        upgrade(directory=MIGRATIONS_DIR, revision="head")
+        # Pinned to the is_active revision: create_all() already has newer schema.
+        upgrade(directory=MIGRATIONS_DIR, revision="k1l2m3n4o5p6")
 
         assert db.session.execute(
             text("SELECT is_active FROM users WHERE id = :id"), {"id": LEGACY_ID}

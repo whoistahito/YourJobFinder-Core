@@ -67,16 +67,42 @@ def test_backoffice_preflight_has_no_cors_headers(client):
     assert "Access-Control-Allow-Origin" not in response.headers
 
 
-def test_public_api_keeps_wildcard_cors(client):
+def test_public_api_cors_allowlist(client):
+    allowed = "https://yourjobfinder.website"
     response = client.get(
         "/users/missing/profile",
-        headers={"Origin": "https://frontend.example"},
+        headers={"Origin": allowed},
     )
 
-    assert response.status_code == 404
-    assert response.headers["Access-Control-Allow-Origin"] in (
-        "*",
-        "https://frontend.example",
-    )
+    assert response.status_code == 401
+    assert response.headers["Access-Control-Allow-Origin"] == allowed
+    assert response.headers["Access-Control-Allow-Credentials"] == "true"
     assert "X-Robots-Tag" not in response.headers
     assert "Content-Security-Policy" not in response.headers
+
+    blocked = client.get(
+        "/users/missing/profile",
+        headers={"Origin": "https://evil.example"},
+    )
+    assert "Access-Control-Allow-Origin" not in blocked.headers
+
+    preflight = client._client.options(
+        "/users/missing/profile",
+        base_url="https://localhost",
+        headers={
+            "Origin": allowed,
+            "Access-Control-Request-Method": "PATCH",
+        },
+    )
+    assert preflight.headers["Access-Control-Allow-Origin"] == allowed
+    assert preflight.headers["Access-Control-Allow-Credentials"] == "true"
+
+    bad_preflight = client._client.options(
+        "/users/missing/profile",
+        base_url="https://localhost",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "PATCH",
+        },
+    )
+    assert "Access-Control-Allow-Origin" not in bad_preflight.headers

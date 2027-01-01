@@ -45,7 +45,7 @@ def _job_match_workers() -> int:
     return max(1, min(16, value))
 
 
-def send_welcome_email(user) -> None:
+def send_welcome_email(user, *, raise_on_error=False) -> None:
     """Confirmation/welcome email, sent in-request when a user signs up."""
     confirm_url = f"https://api.yourjobfinder.website/confirm/{user.confirmation_token}"
     send_email(
@@ -54,6 +54,7 @@ def send_welcome_email(user) -> None:
         user.email,
         is_html=True,
         sender=CloudflareCredential.get_welcome_from(),
+        raise_on_error=raise_on_error,
     )
 
 
@@ -192,6 +193,8 @@ def notify_jobs(
         email: str,
         position: str,
         location: str,
+        *,
+        user_id: Optional[str] = None,
 ):
     """
     Send notification email if there are filtered jobs based on refined criteria.
@@ -208,9 +211,11 @@ def notify_jobs(
     html_content = ''.join(
         create_job_card(job, index=i) for i, job in enumerate(sorted_jobs, start=1)
     )
-    html_template = get_html_template(html_content, email, position, location)
+    html_template = get_html_template(
+        html_content, email, position, location, user_id=user_id
+    )
     count = len(sorted_jobs)
-    target = (position or "").strip() or "your alert"
+    target = (position or "").strip() or "your search profile"
     subject = f"{count} new match{'es' if count != 1 else ''} for {target}"
     send_email(
         html_template,
@@ -274,10 +279,12 @@ def _match_jobs_concurrently(candidates, user_profile) -> dict:
 
 
 def notify_user(user, jobs_cache: Optional[dict] = None):
-    if not user.is_confirmed or not user.is_active:
+    digest_paused = bool(getattr(user, "digest_paused", False))
+    if not user.is_confirmed or not user.is_active or digest_paused:
         logger.info(
             f"Skipping notify_user for {user.email}: "
-            f"confirmed={bool(user.is_confirmed)}, active={bool(user.is_active)}"
+            f"confirmed={bool(user.is_confirmed)}, active={bool(user.is_active)}, "
+            f"digest_paused={digest_paused}"
         )
         return
     found_jobs = find_jobs(
@@ -333,7 +340,10 @@ def notify_user(user, jobs_cache: Optional[dict] = None):
     # ponytail: the two writes below commit per-job, not in one txn — a crash between
     # them can drop a dashboard row (job still marked sent). Wrap in a single txn if
     # that matters; the costly duplicate-on-send-failure case is already gone.
-    notify_jobs([job for job, _ in matched], user.email, user.position, user.location)
+    notify_jobs(
+        [job for job, _ in matched], user.email, user.position, user.location,
+        user_id=user.id,
+    )
     for job, score_value in matched:
         UserEmailManager().add_sent_email(
             user.email, job.link, user.position, user.location

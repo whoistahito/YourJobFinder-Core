@@ -11,6 +11,9 @@ _ENV_VARS = (
     "BACKOFFICE_PASSWORD",
     "BACKOFFICE_SECRET",
     "backoffice_cookie_secure",
+    "user_cookie_secure",
+    "FRONTEND_ORIGINS",
+    "FRONTEND_BASE_URL",
 )
 
 

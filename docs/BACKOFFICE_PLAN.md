@@ -24,14 +24,25 @@ Everything here is internal: no public links, no indexing, no caching.
   accepts backoffice password/secret/cookie-secure overrides for tests.
 - Add `ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)` so scheme/IP
   reflect the Coolify proxy (one trusted hop; not a security boundary).
-- Scope the existing global `CORS(app)` away from `/backoffice*` (no wildcard
-  CORS on admin responses). Backoffice responses add: `Cache-Control: no-store`,
+- Scope CORS away from `/backoffice*`: non-backoffice routes use the
+  `FRONTEND_ORIGINS` allowlist (default
+  `https://yourjobfinder.website,https://www.yourjobfinder.website`, env
+  override or `create_app(frontend_origins=...)`) with
+  `supports_credentials=True`; no wildcard CORS anywhere. Mutating non-backoffice
+  requests carrying a non-allowlisted `Origin` header get 403. Backoffice
+  responses add: `Cache-Control: no-store`,
   `X-Robots-Tag: noindex, nofollow`, `X-Frame-Options: DENY`,
   `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`, and a CSP
   allowing only self/inline styles + the font origin, with
   `frame-ancestors 'none'; form-action 'self'; base-uri 'none'`.
-- Gate and hardening apply only to `/backoffice*`; health checks and public
-  API routes are untouched.
+- Gate and hardening apply only to `/backoffice*`. Public routes stay
+  unauthenticated: `POST/DELETE /user`, `POST /login`, `GET /auth/<token>`,
+  `POST /auth/logout`, `GET /confirm/<token>`, `GET /users/_health/matches`
+  (compose healthcheck), and `GET /`. Account dashboard routes (`GET /account`,
+  `GET/PATCH /users/<id>/profile`, `GET /users/<id>/matches`,
+  `PATCH /users/<id>/matches/<int:match_id>`, `PATCH /users/<id>/settings`,
+  `POST /users/<id>/resend-confirmation`) use a separate DB-backed subscriber
+  session cookie (`yjf_session`) and are not backoffice-gated.
 - `POST /backoffice/login` checks the password in constant time, clears any
   prior session (fixation), starts a new session (`HttpOnly`, `SameSite=Lax`,
   `Secure` by default, `Path=/backoffice`, ~12h absolute lifetime,
@@ -86,9 +97,12 @@ Everything here is internal: no public links, no indexing, no caching.
   Success copy says "accepted for sending" (not "delivered").
 - Test subjects are prefixed `[TEST]` so they are recognisable in the inbox;
   the body stays visually identical to production (no test banner).
-  `get_html_template` gains an optional `unsubscribe_url` override (default
-  unchanged) and the backoffice passes the safe placeholder URL, so test
-  digests never carry a live `/unsubscribe/process` link. `get_welcome_message`
+  `get_html_template` accepts `unsubscribe_url` (override, used by the
+  backoffice with a safe placeholder URL so test digests never carry a live
+  `/unsubscribe/process` link) and `user_id` (keyword-only; production Digest
+  links use `?sub=<profile_id>`). When neither is set it still emits the
+  legacy `email` + `position` + `location` link, which `DELETE /user` still
+  accepts via live lookup or `search_profile_aliases`. `get_welcome_message`
   keeps its signature. `get_html_template` preheader should escape `position`
   while touching it (existing behavior left in place otherwise).
 - `send_email(body, subject, receiver_email, is_html=True, sender=None, *,
@@ -107,9 +121,9 @@ Everything here is internal: no public links, no indexing, no caching.
   precision blue `#006BD2`, Geist font, brand mark tile. One `backoffice`
   blueprint (`url_prefix="/backoffice"`, own `templates/` folder, one inline
   `<style>` in `base.html`; no static route). Templates: `base.html`,
-  `login.html`, `emails.html`, and later `analytics.html`.
-- Base layout: skip link, header brand + nav tabs (Email tester, Analytics
-  marked coming soon), logout POST form, `<main>`, flash region.
+  `login.html`, `emails.html`, and `analytics.html`.
+- Base layout: skip link, header brand + nav tabs (Email tester, Analytics),
+  logout POST form, `<main>`, flash region.
 - Login page: brand mark, "Backoffice", password field (`autocomplete=
   "current-password"`, autofocus, required), submit; generic error via
   `role="alert"`, no throttle-state leakage.
@@ -132,16 +146,30 @@ Everything here is internal: no public links, no indexing, no caching.
   migration style). Model has Python-side `default=True`. The server default
   stays like `is_new` does. Postgres-native partial/composite indexes can wait
   until analytics volume justifies them; low-selectivity boolean index not now.
-- **Active** means: eligible for the daily scrape/digest ("muted, not locked
-  out"). `notify_all_confirmed_users()` reads
-  `UserManager.get_notified_users()` (confirmed AND active);
-  `notify_user()` also guards once at entry and skips unconfirmed or inactive
-  users before scraping. Confirmation remains governed only by `is_confirmed`.
-  Inactive users can still sign in (magic links) and view dashboard/profile/
-  matches; reactivating resumes alerts. Public re-signup of an inactive
-  subscription leaves `is_active` unchanged (admin decision wins; duplicate
-  signup flow unchanged, no new message). `UserManager.get_confirmed_users()`
-  remains for compatibility.
+- Two independent pauses: **Admin pause** is `users.is_active` (admin-set);
+  **Digest pause** is `users.digest_paused` (per-Search-Profile, user-set via
+  `PATCH /users/<id>/settings`). Digest eligibility is confirmed AND
+  `is_active` AND NOT `digest_paused`. `notify_all_confirmed_users()` reads
+  `UserManager.get_notified_users()` (same filter); `notify_user()` repeats the
+  guard at entry and skips unconfirmed, Admin-paused, or Digest-paused profiles
+  before scraping. Confirmation remains governed only by `is_confirmed`.
+  Admin-paused profiles can still sign in (magic links) and view/edit the
+  Account dashboard, profiles, and matches; sessions and ownership ignore
+  `is_active`. Reactivating an Admin-paused profile resumes the daily scan only
+  if the user has not set Digest pause on that profile; admin reactivation does
+  not clear `digest_paused`. Public re-signup of an Admin-paused Search Profile
+  leaves `is_active` and `digest_paused` unchanged (admin/user decisions win;
+  duplicate signup flow unchanged, no new message).
+  `UserManager.get_confirmed_users()` remains for compatibility.
+- `UserManager.set_digest_paused(user_id, paused)` mirrors
+  `set_user_active(user_id, active)`: returns the profile or `None`, idempotent,
+  commits only on change.
+- Migration `l2m3n4o5p6q7` (revises `k1l2m3n4o5p6`) adds
+  `users.digest_paused` (default false), `job_matches.status` (default `new`;
+  valid `new`, `saved`, `archived`), and the `user_sessions` and
+  `search_profile_aliases` tables (indexes plus unique
+  `email`/`position`/`location` alias constraint). `SentEmail`'s composite
+  primary key remains `email + job_url + position + location`.
 - `UserManager.set_user_active(user_id, active)` returns the user or `None`,
   idempotent (commits only when the value changes); admin toggle posts an
   explicit target value (not flip), CSRF-protected, PRG, logs an audit line
@@ -150,8 +178,12 @@ Everything here is internal: no public links, no indexing, no caching.
   `UserManager`), exposing frozen dataclasses `AnalyticsSummary`,
   `AnalyticsUser`, `UsersPage` and `get_summary(now=None)` /
   `list_users(q="", state="all", page=1, per_page=50)`:
-  - summary: subscriptions (rows), unique emails (`count(distinct lower(email))`),
-    confirmed/unconfirmed, active/inactive, new in 7/30 days;
+  - summary: Search Profiles (one row per `users` row; field
+    `total_subscriptions`, UI label "Total subscriptions", recommended rename
+    to "Search Profiles"), Accounts (unique emails via
+    `count(distinct lower(email))`; UI label "Unique emails", recommended
+    "Accounts"), confirmed/unconfirmed, active/Admin-paused (`is_active`), new
+    in 7/30 days;
   - profile completeness: basic-only = no skill/experience/education rows;
     with skills / experience / education / any extended / all three;
   - `EXISTS` predicates inside `coalesce(sum(case(...)))` aggregates; one
@@ -165,8 +197,9 @@ Everything here is internal: no public links, no indexing, no caching.
 ### Analytics page (`/backoffice/analytics`)
 - `GET /backoffice/analytics` (authenticated, nav tab Analytics) renders
   summary cards:
-  - total subscriptions, unique emails, confirmed, unconfirmed, active,
-    inactive;
+  - total Search Profiles (rendered label currently "Total subscriptions",
+    see Decisions), unique Accounts (rendered label currently "Unique
+    emails"), confirmed, unconfirmed, active, Admin-paused;
   - new users in the last 7 and 30 days;
   - profile completeness: basic info only (no skills/experience/education),
     with skills, with experience, with education, with any extended info,
@@ -183,13 +216,18 @@ Everything here is internal: no public links, no indexing, no caching.
   - active/inactive toggle per row: `POST
     /backoffice/analytics/users/<user_id>/active` with CSRF + same-origin
     check, hidden explicit `active=true|false` target and `next`; reversible
-    button labelled "Pause alerts for <email>" / "Resume alerts for <email>";
-    PRG with success/info/error flashes; audit log line only on actual change;
-    unknown user → flash + 303; invalid target/CSRF/origin → 400;
+    button currently labelled "Pause alerts for <email>" / "Resume alerts for
+    <email>" (ambiguous with the user-set Digest pause; recommended wording
+    "Pause digest for {email}" / "Resume digest for {email}", doc-only change);
+    PRG with success/info/error flashes (same alert wording); audit log line
+    only on actual change (currently `alerts_active=<bool>`); unknown user →
+    flash + 303; invalid target/CSRF/origin → 400;
   - empty state: "No users match these filters."
 - Server-rendered forms; no JS required. Optional later: CSV export,
-  sent-email/match counts per user (needs user_id on SentEmail; job_matches
-  already has user_id), digest stats.
+  per-Search-Profile sent-email/Match counts (`job_matches.user_id` exists;
+  `SentEmail` remains keyed by `email + job_url + position + location` with no
+  `user_id`, and profile edits re-key its rows while recording old triples in
+  `search_profile_aliases`), Digest stats.
 
 ### Tests / rollout
 - `tests/backoffice/` fixtures: monkeypatched env at fixture time,
@@ -206,10 +244,19 @@ Everything here is internal: no public links, no indexing, no caching.
   inactive sign-in/dashboard/profile/matches + duplicate signup + confirm
   behavior; migration test verifies upgrade backfills `true`, keeps server
   default/rows/child rows, and downgrade preserves rows on seeded SQLite DB.
+  Account dashboard tests cover sessions, sign-in/confirmation, `/account`,
+  profile edit (validation, 409 collision, alias re-key), Match status,
+  Digest pause settings, resend confirmation, public health route, and
+  unsubscribe (`user_id` + legacy/alias), plus migration `l2m3n4o5p6q7`.
+  Analytics UI tests still assert the current "Total subscriptions" label;
+  renaming it is a docs-only recommendation until code and tests change.
 - Coolify: add `BACKOFFICE_PASSWORD` (and optional `BACKOFFICE_SECRET`) to the
   core app env; redeploy. The current Coolify token is read-only, so the env
   var must be added manually in Coolify before the gate is reachable.
   Migration runs automatically via the compose `migrate` service on deploy.
+  No new required env vars for the Account dashboard; optional
+  `FRONTEND_BASE_URL`, `FRONTEND_ORIGINS`, and `user_cookie_secure` have
+  in-code defaults.
 - Existing tests stay passing unchanged: env read inside `create_app`,
   `send_email` default remains fail-soft, `create_app` new args optional.
 
@@ -224,6 +271,7 @@ backoffice/
   templates/backoffice/{base.html, login.html, emails.html, analytics.html}
 application/backoffice_analytics.py  # summary + paginated users queries
 migrations/versions/k1l2m3n4o5p6_add_is_active_to_users.py
+migrations/versions/l2m3n4o5p6q7_add_account_dashboard_schema.py  # digest_paused, job_matches.status, sessions, aliases
 ```
 
 - Blueprint owns its root and `template_folder="templates"` (Flask's app root
@@ -238,12 +286,24 @@ migrations/versions/k1l2m3n4o5p6_add_is_active_to_users.py
 
 ## Phase 2 decisions (confirmed)
 
-- Inactive users keep logging in/dashboard access; only daily digest is
-  muted. Public re-signup leaves inactive subscriptions inactive.
-- Analytics counts subscriptions (user rows) as primary, unique emails
-  separately (case-insensitive distinct); "basic" = signup fields only,
-  "extended" = skills/experience/education. Pagination clamps out-of-range
-  pages and `total_pages` is at least 1.
-- `SentEmail` stays without `user_id` for now; per-user send stats are out of
-  scope until needed.
+- Admin-paused profiles keep sign-in and Account dashboard access; only the
+  daily scan/Digest is muted. Digest eligibility is confirmed AND `is_active`
+  AND NOT `digest_paused`; Admin pause and per-profile user Digest pause are
+  independent, so reactivating an Admin pause does not resume a profile the
+  user has Digest-paused. Public re-signup leaves `is_active` and
+  `digest_paused` unchanged.
+- Analytics counts Search Profiles (user rows) as primary and Accounts
+  (unique emails, case-insensitive distinct) separately; current UI labels
+  remain "Total subscriptions" and "Unique emails" and existing tests assert
+  "Total subscriptions" (wording-only recommendation: "Search Profiles" and
+  "Accounts"). "basic" = signup fields only, "extended" =
+  skills/experience/education. Pagination clamps out-of-range pages and
+  `total_pages` is at least 1.
+- `SentEmail` remains keyed by `email + job_url + position + location` with no
+  `user_id`; profile edits re-key its rows collision-safely and record old
+  triples in `search_profile_aliases` for legacy unsubscribe links.
+  Per-profile send stats remain out of scope until needed.
+- Admin toggle labels are ambiguous with Digest pause; documentation
+  recommends "Pause digest for {email}" / "Resume digest for {email}" (no code
+  change here).
 

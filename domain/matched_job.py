@@ -23,11 +23,16 @@ class MatchedJob:
     date_posted: Optional[str]
     score: Optional[int]
     created_at: datetime
+    status: str = "new"
 
     def __post_init__(self) -> None:
         if self.score is not None and not (0 <= self.score <= 100):
             raise ValueError(
                 f"score must be a fit percentage 0–100 or None, got {self.score}"
+            )
+        if self.status not in {"new", "saved", "archived"}:
+            raise ValueError(
+                f"status must be one of new, saved, archived; got {self.status!r}"
             )
 
     def __eq__(self, other: object) -> bool:

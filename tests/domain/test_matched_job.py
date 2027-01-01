@@ -73,3 +73,29 @@ def test_two_matched_jobs_with_same_id_are_equal():
     )
     assert a == b
     assert hash(a) == hash(b)
+
+
+def test_status_defaults_to_new_and_accepts_allowed_values():
+    job = MatchedJob(
+        id=1, user_id="u-1", title="t", company="c", location="l",
+        job_url="u", date_posted=None, score=80,
+        created_at=datetime.now(timezone.utc),
+    )
+    assert job.status == "new"
+    for status in ("new", "saved", "archived"):
+        explicit = MatchedJob(
+            id=1, user_id="u-1", title="t", company="c", location="l",
+            job_url="u", date_posted=None, score=80,
+            created_at=datetime.now(timezone.utc), status=status,
+        )
+        assert explicit.status == status
+
+
+@pytest.mark.parametrize("bad_status", ["deleted", "", None, "SAVED"])
+def test_invalid_status_is_rejected(bad_status):
+    with pytest.raises(ValueError):
+        MatchedJob(
+            id=1, user_id="u-1", title="t", company="c", location="l",
+            job_url="u", date_posted=None, score=80,
+            created_at=datetime.now(timezone.utc), status=bad_status,
+        )
