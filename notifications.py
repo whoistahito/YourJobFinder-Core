@@ -5,6 +5,9 @@ context (a Flask request for the per-signup welcome email; main.py's one-shot
 for the daily batch). That keeps this importable from app_factory without a
 circular import.
 """
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -25,6 +28,17 @@ from extension import db
 logger = create_logger("notifications")
 
 JOB_MATCH_THRESHOLD = 0.35
+DEFAULT_JOB_MATCH_WORKERS = 4
+
+
+def _job_match_workers() -> int:
+    """Bounded matcher concurrency (env override, default 4)."""
+    raw = os.environ.get("JOB_MATCH_WORKERS")
+    try:
+        value = int(raw) if raw else DEFAULT_JOB_MATCH_WORKERS
+    except ValueError:
+        value = DEFAULT_JOB_MATCH_WORKERS
+    return max(1, min(16, value))
 
 
 def send_welcome_email(user) -> None:
@@ -39,16 +53,42 @@ def send_welcome_email(user) -> None:
     )
 
 
+def _safe_scrape(scraper, *args, **kwargs) -> list[JobPostingModel]:
+    """Run a scraper call; any failure fails open to an empty list."""
+    try:
+        return scraper(*args, **kwargs)
+    except Exception as e:
+        logger.error(f"Scraper {getattr(scraper, '__name__', scraper)} failed: {e}")
+        return []
+
+
 def find_jobs(
         search_term: str,
         location: str,
         job_type: Optional[str],
         country_code: Optional[str] = None,
+        cache: Optional[dict] = None,
 ) -> list[JobPostingModel]:
     # Google first, then LinkedIn on top; both scrapers fail-open to [] (unified JobPostingModel).
-    jobs = scrape_google(search_term, location, 10, country_code=country_code)
-    jobs.extend(scrape_linkedin(search_term, location, 10))
-    return _dedupe_by_link(jobs)
+    # Identical searches (same user criteria) are scraped once per run via `cache`.
+    cache_key = (search_term, location, country_code)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
+
+    # Google is externally throttled (60s) while LinkedIn is not: overlap them.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        google_future = pool.submit(
+            _safe_scrape, scrape_google, search_term, location, 10,
+            country_code=country_code,
+        )
+        linkedin_future = pool.submit(
+            _safe_scrape, scrape_linkedin, search_term, location, 10,
+        )
+        jobs = _dedupe_by_link(google_future.result() + linkedin_future.result())
+
+    if cache is not None:
+        cache[cache_key] = jobs
+    return jobs
 
 
 def _dedupe_by_link(jobs) -> list:
@@ -112,15 +152,62 @@ def notify_jobs(
 
 def notify_all_confirmed_users() -> None:
     """One pass over every confirmed user. Caller supplies the app context."""
-    for user in UserManager().get_confirmed_users():
+    started = time.monotonic()
+    users = UserManager().get_confirmed_users()
+    # Per-run cache: users with identical search criteria share scrape results
+    # instead of paying the Google 60s throttle + browser renders once each.
+    jobs_cache: dict = {}
+    for user in users:
+        user_started = time.monotonic()
         try:
-            notify_user(user)
+            notify_user(user, jobs_cache=jobs_cache)
         except Exception as e:
             logger.exception(f"notify_user failed for {user.email}: {e}")
+        finally:
+            logger.info(
+                f"notify_user finished for {user.email} in {time.monotonic() - user_started:.1f}s"
+            )
+    logger.info(
+        f"notify_all_confirmed_users processed {len(users)} user(s) "
+        f"in {time.monotonic() - started:.1f}s"
+    )
 
 
-def notify_user(user):
-    found_jobs = find_jobs(user.position, user.location, user.job_type, country_code=getattr(user, 'country_code', None))
+def _match_jobs_concurrently(candidates, user_profile) -> dict:
+    """Score matchable jobs in parallel, preserving fail-open semantics.
+
+    Returns {candidate_index: float | Exception}. Only jobs with a description
+    and a non-empty user profile are submitted.
+    """
+    if not user_profile:
+        return {}
+    matchable = [(i, job) for i, job in enumerate(candidates) if job.description]
+    if not matchable:
+        return {}
+
+    results: dict = {}
+    workers = min(_job_match_workers(), len(matchable))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(match, job.description, user_profile): (i, job)
+            for i, job in matchable
+        }
+        for future in futures:
+            i, job = futures[future]
+            try:
+                logger.info(f"Matching: {job.title}")
+                results[i] = future.result()
+            except Exception as e:
+                results[i] = e
+    return results
+
+
+def notify_user(user, jobs_cache: Optional[dict] = None):
+    found_jobs = find_jobs(
+        user.position, user.location, user.job_type,
+        country_code=getattr(user, 'country_code', None),
+        cache=jobs_cache,
+    )
     if not found_jobs:
         logger.error("No jobs found based on the criteria.")
         return
@@ -128,33 +215,36 @@ def notify_user(user):
     user_profile = get_user_profile(user)
     job_match_repo = SqlAlchemyJobMatchRepository(db)
 
-    matched = []  # (job, score_value) — persisted only after the email is sent
-    for job in found_jobs:
-        job_url = job.link
-        if UserEmailManager().is_sent(user.email, job_url, user.position, user.location):
-            continue
+    candidates = [
+        job for job in found_jobs
+        if not UserEmailManager().is_sent(
+            user.email, job.link, user.position, user.location
+        )
+    ]
+    scores = _match_jobs_concurrently(candidates, user_profile)
 
+    matched = []  # (job, score_value) — persisted only after the email is sent
+    for i, job in enumerate(candidates):
         # job matching if user has profile and job has description
         score_value = None
-        if user_profile and job.description:
-            try:
-                logger.info(f"Matching: {job.title}")
-                score = match(job.description, user_profile)
-                if score < JOB_MATCH_THRESHOLD:
-                    logger.info(
-                        f"Skipping '{job.title}' for {user.email} "
-                        f"— match score {score:.2f} < threshold {JOB_MATCH_THRESHOLD}"
-                    )
-                    continue
+        if i in scores:
+            result = scores[i]
+            if isinstance(result, Exception):
+                logger.exception(
+                    f"Job matching failed for '{job.title}': {result} — including job anyway"
+                )
+            elif result < JOB_MATCH_THRESHOLD:
+                logger.info(
+                    f"Skipping '{job.title}' for {user.email} "
+                    f"— match score {result:.2f} < threshold {JOB_MATCH_THRESHOLD}"
+                )
+                continue
+            else:
                 logger.info(
                     f"'{job.title}' passed match filter for {user.email} "
-                    f"— score {score:.2f}"
+                    f"— score {result:.2f}"
                 )
-                score_value = int(round(score * 100))
-            except Exception as e:
-                logger.exception(
-                    f"Job matching failed for '{job.title}': {e} — including job anyway"
-                )
+                score_value = int(round(result * 100))
 
         matched.append((job, score_value))
 

@@ -1,3 +1,4 @@
+import threading
 import time
 import requests
 from pydantic import ValidationError
@@ -11,17 +12,22 @@ logger = create_logger("Google Scraper")
 
 MIN_CALL_INTERVAL_SECONDS = 60
 _last_call_at: float | None = None
+_throttle_lock = threading.Lock()
 
 
 def _throttle() -> None:
-    """Wait until MIN_CALL_INTERVAL_SECONDS passed since the previous scraper call."""
+    """Wait until MIN_CALL_INTERVAL_SECONDS passed since the previous scraper call.
+
+    Serialized with a lock so concurrent callers keep the global spacing.
+    """
     global _last_call_at
-    if _last_call_at is not None:
-        wait = MIN_CALL_INTERVAL_SECONDS - (time.monotonic() - _last_call_at)
-        if wait > 0:
-            logger.info(f"Throttling Google scraper: sleeping {wait:.0f}s between calls")
-            time.sleep(wait)
-    _last_call_at = time.monotonic()
+    with _throttle_lock:
+        if _last_call_at is not None:
+            wait = MIN_CALL_INTERVAL_SECONDS - (time.monotonic() - _last_call_at)
+            if wait > 0:
+                logger.info(f"Throttling Google scraper: sleeping {wait:.0f}s between calls")
+                time.sleep(wait)
+        _last_call_at = time.monotonic()
 
 
 def scrape_google(title: str, location: str, limit: int = 10, country_code: str = None) -> list[JobPostingModel]:

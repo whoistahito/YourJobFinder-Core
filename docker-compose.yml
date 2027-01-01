@@ -23,8 +23,8 @@ x-app-env: &app-env
   google_scraper_token: ${GOOGLE_SCRAPER_TOKEN:-}
   job_matcher_url: ${JOB_MATCHER_URL:-}
   job_matcher_token: ${JOB_MATCHER_TOKEN:-}
-  extractor_model: ${EXTRACTOR_MODEL:-gpt-oss-120b,glm4.7}
-  judge_model: ${JUDGE_MODEL:-glm4.7}
+  extractor_model: ${EXTRACTOR_MODEL:-glm-5.3-flash}
+  judge_model: ${JUDGE_MODEL:-glm-5.3-flash}
 
 services:
   # Holds the SSH tunnel to the remote Postgres. Listens on 0.0.0.0:5432 inside
