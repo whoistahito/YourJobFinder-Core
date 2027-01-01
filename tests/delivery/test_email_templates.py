@@ -95,7 +95,6 @@ def test_welcome_email_is_on_brand_and_keeps_the_confirm_cta():
         'href="https://api.yourjobfinder.website/confirm/tok?x=1&amp;y=2"'
     ) in out
     assert "Confirm email" in out
-    assert "Set your preferences" in out  # the site's three-step explainer
     assert "#006BD2" in out
     assert "#101631" in out  # night hero stage
     assert "Your job search on autopilot." in out
@@ -104,16 +103,20 @@ def test_welcome_email_is_on_brand_and_keeps_the_confirm_cta():
     assert "#6366f1" not in out
 
 
-def test_welcome_puts_the_confirm_cta_after_what_powers_matching():
+def test_welcome_is_hero_criteria_cta_footer_only():
     out = get_welcome_message("https://api.yourjobfinder.website/confirm/tok")
 
     powers_at = out.index("What powers matching")
     cta_at = out.index("Confirm email")
-    how_at = out.index("How it works")
 
-    # The single confirm action sits between the criteria and the explainer.
-    assert powers_at < cta_at < how_at
-    # The filler sections under How it works are gone.
+    # The single confirm action sits after the criteria.
+    assert powers_at < cta_at
+    # The hero subline is gone; the headline leads straight into the criteria.
+    assert "We now monitor" not in out
+    assert "No spam" not in out
+    # How it works and its step cards are gone.
+    assert "How it works" not in out
+    assert "Set your preferences" not in out
     assert "Principles and what" not in out
     assert "Your control" not in out
 

@@ -122,7 +122,6 @@ def _head(title: str) -> str:
     .sm-px {{ padding-left:20px !important; padding-right:20px !important; }}
     .sm-h1 {{ font-size:28px !important; line-height:1.1 !important; }}
     .sm-stack {{ display:block !important; width:100% !important; padding-left:0 !important; padding-right:0 !important; }}
-    .sm-step {{ height:auto !important; }}
   }}
 </style>
 </head>'''
@@ -165,8 +164,13 @@ def _document(title: str, card_html: str, preheader: str = "") -> str:
 '''
 
 
-def _hero_band(*, badge: str, headline: str, subline: str) -> str:
-    """Night-stage header: brand lockup, badge, white headline, subcopy."""
+def _hero_band(*, badge: str, headline: str, subline: str = "") -> str:
+    """Night-stage header: brand lockup, badge, white headline, optional subcopy."""
+    h1_margin = "28px 0 12px 0" if subline else "28px 0 0 0"
+    subline_html = (
+        f'\n    <p style="margin:0; font-family:{FONT}; font-size:15px; line-height:1.6; color:{NIGHT_SUB};">{subline}</p>'
+        if subline else ""
+    )
     return f'''<tr>
   <td class="sm-px" bgcolor="{NIGHT}" style="background-color:{NIGHT}; border-bottom:2px solid {INK}; padding:32px 36px 32px 36px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
@@ -175,8 +179,7 @@ def _hero_band(*, badge: str, headline: str, subline: str) -> str:
         <td align="right" valign="middle">{_badge(badge, bg=BRAND_BLUE, color="#FFFFFF", border=NIGHT_DEEP, align="right")}</td>
       </tr>
     </table>
-    <h1 class="sm-h1" style="margin:28px 0 12px 0; font-family:{FONT}; font-size:34px; line-height:1.06; font-weight:700; letter-spacing:-0.02em; color:#FFFFFF;">{headline}</h1>
-    <p style="margin:0; font-family:{FONT}; font-size:15px; line-height:1.6; color:{NIGHT_SUB};">{subline}</p>
+    <h1 class="sm-h1" style="margin:{h1_margin}; font-family:{FONT}; font-size:34px; line-height:1.06; font-weight:700; letter-spacing:-0.02em; color:#FFFFFF;">{headline}</h1>{subline_html}
   </td>
 </tr>'''
 
@@ -202,32 +205,6 @@ def _field_grid(fields) -> str:
     return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">{"".join(rows)}</table>'
 
 
-def _step_cards(steps) -> str:
-    """Three 'How it works' cards: blue-light number strip, ink border, hard shadow."""
-    cells = []
-    for num, title, desc in steps:
-        cells.append(f'''<td class="sm-stack" width="33.33%" valign="top" style="width:33.33%; padding:0 5px 12px 5px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
-        <tr>
-          <td bgcolor="{INK}" style="background-color:{INK}; padding:0 3px 3px 0;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{SURFACE_BASE}" style="width:100%; background-color:{SURFACE_BASE}; border:2px solid {INK}; border-collapse:separate;">
-              <tr>
-                <td align="center" valign="middle" height="50" bgcolor="{BRAND_BLUE_LIGHT}" style="height:50px; background-color:{BRAND_BLUE_LIGHT}; border-bottom:2px solid {INK}; font-family:{MONO}; font-size:21px; line-height:50px; font-weight:700; letter-spacing:0.1em; color:{BRAND_BLUE}; text-align:center;">{_esc(num)}</td>
-              </tr>
-              <tr>
-                <td class="sm-step" height="85" style="height:85px; padding:12px 12px 14px 12px; vertical-align:top;">
-                  <p style="margin:0 0 4px 0; font-family:{FONT}; font-size:14px; line-height:1.25; font-weight:700; letter-spacing:-0.01em; color:{INK};">{_esc(title)}</p>
-                  <p style="margin:0; font-family:{FONT}; font-size:12px; line-height:1.5; color:{INK_SUB};">{_esc(desc)}</p>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-      </table>
-    </td>''')
-    return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr>{"".join(cells)}</tr></table>'
-
-
 def _site_footer(*, links, note: str = "") -> str:
     """Footer modeled on the site footer: wordmark, tagline, nav, copyright."""
     year = datetime.date.today().year
@@ -248,14 +225,10 @@ def _site_footer(*, links, note: str = "") -> str:
 
 # ── Welcome / confirmation email ─────────────────────────────────────────────
 def get_welcome_message(confirm_url):
-    """Welcome email: night hero, what matching uses, one big confirm CTA, how it works."""
+    """Welcome email: night hero, the matching criteria, one big confirm CTA."""
     hero = _hero_band(
         badge="Welcome",
         headline="Monitoring started.",
-        subline=(
-            "We now monitor the role, job type and location you picked. "
-            "One email when a job actually fits. No spam."
-        ),
     )
 
     powers = f'''<tr>
@@ -286,17 +259,6 @@ def get_welcome_message(confirm_url):
   </td>
 </tr>'''
 
-    how = f'''<tr>
-  <td class="sm-px" bgcolor="{SURFACE_RAISED}" style="background-color:{SURFACE_RAISED}; padding:28px 31px 18px 31px;">
-    <h2 style="margin:0 0 18px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">How it works</h2>
-    {_step_cards([
-        ("01", "Set your preferences", "Tell us your desired role, skills, location."),
-        ("02", "AI finds your matches", "We analyze job postings and compare them to your profile."),
-        ("03", "Get your daily email", "Receive jobs daily in your email inbox."),
-    ])}
-  </td>
-</tr>'''
-
     footer = _site_footer(
         links=[
             ("Terms & Conditions", f"{SITE_URL}/terms"),
@@ -312,8 +274,6 @@ def get_welcome_message(confirm_url):
         powers,
         _rule_row(),
         cta_band,
-        _rule_row(),
-        how,
         footer,
     ])
     return _document(
