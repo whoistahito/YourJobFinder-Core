@@ -95,6 +95,21 @@ class UserManager:
     def get_confirmed_users(self):
         return User.query.filter_by(is_confirmed=True).all()
 
+    def get_notified_users(self):
+        """Confirmed and active users eligible for the daily digest."""
+        return User.query.filter_by(is_confirmed=True, is_active=True).all()
+
+    def set_user_active(self, user_id, active):
+        """Set a user's digest eligibility; returns the user or None."""
+        user = self.get_user(user_id)
+        if not user:
+            return None
+        target = bool(active)
+        if user.is_active != target:
+            user.is_active = target
+            db.session.commit()
+        return user
+
 
 class UserEmailManager:
     def add_sent_email(self, email, job_url, position, location):

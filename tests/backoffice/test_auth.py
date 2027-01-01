@@ -17,9 +17,11 @@ from tests.backoffice.utils import (
 def test_unauthenticated_requests_redirect_to_login(client):
     for method, path in [
         ("GET", "/backoffice/emails"),
+        ("GET", "/backoffice/analytics"),
         ("GET", "/backoffice"),
         ("POST", "/backoffice/emails/send"),
         ("POST", "/backoffice/logout"),
+        ("POST", "/backoffice/analytics/users/x/active"),
         ("GET", "/backoffice/emails?next=https://evil.example"),
     ]:
         response = (

@@ -16,6 +16,13 @@ ALLOWED_TEMPLATES = ("welcome", "found_jobs")
 TEST_SEND_COOLDOWN_SECONDS = 2.0
 CSRF_SESSION_KEY = "csrf_token"
 AUTH_SESSION_KEY = "backoffice_auth"
+ANALYTICS_STATES = ("all", "active", "inactive", "confirmed", "unconfirmed")
+ANALYTICS_PATH = "/backoffice/analytics"
+MAX_ANALYTICS_QUERY_LENGTH = 254
+MAX_ANALYTICS_PAGE = 1_000_000
+MAX_NEXT_PATH_LENGTH = 2048
+
+_PAGE_RE = re.compile(r"^[0-9]+$")
 
 _cooldown_lock = threading.Lock()
 _last_send_at: float | None = None
@@ -98,6 +105,66 @@ def is_same_origin(request) -> bool:
     if not parsed.netloc:
         return False
     return parsed.netloc.lower() == request.host.lower()
+
+
+def normalize_analytics_query(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = "".join(ch for ch in value if ch.isprintable())
+    cleaned = cleaned.strip()[:MAX_ANALYTICS_QUERY_LENGTH].strip()
+    return cleaned
+
+
+def normalize_analytics_state(value) -> str:
+    if not isinstance(value, str):
+        return "all"
+    candidate = value.strip().lower()
+    return candidate if candidate in ANALYTICS_STATES else "all"
+
+
+def parse_page(value) -> int:
+    if not isinstance(value, str):
+        return 1
+    candidate = value.strip()
+    if not candidate or _PAGE_RE.fullmatch(candidate) is None:
+        return 1
+    number = int(candidate)
+    if number < 1 or number > MAX_ANALYTICS_PAGE:
+        return 1
+    return number
+
+
+def parse_active_target(value):
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().lower()
+    if candidate == "true":
+        return True
+    if candidate == "false":
+        return False
+    return None
+
+
+def safe_analytics_next(value, default=ANALYTICS_PATH) -> str:
+    if not isinstance(value, str):
+        return default
+    if not (1 <= len(value) <= MAX_NEXT_PATH_LENGTH):
+        return default
+    if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in value):
+        return default
+    if "\\" in value or "#" in value:
+        return default
+    if not value.startswith("/") or value.startswith("//"):
+        return default
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return default
+    if parts.scheme or parts.netloc or parts.fragment:
+        return default
+    if parts.path != ANALYTICS_PATH:
+        return default
+    return value
 
 
 def dispatch_test_email(template: str, recipient: str) -> bool:

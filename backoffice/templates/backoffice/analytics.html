@@ -1,0 +1,182 @@
+{% extends "backoffice/base.html" %}
+
+{% block title %}Analytics · Your Job Finder{% endblock %}
+
+{% block content %}
+<div class="wrap">
+  <div class="app-page app-page--wide">
+    <div class="page-head">
+      <p class="eyebrow">Backoffice</p>
+      <h1 id="analytics-heading">Analytics</h1>
+      <p class="lead">Counts cover every subscription. Active users receive the daily digest; inactive users are paused and can still sign in.</p>
+    </div>
+
+    <section class="analytics-section" aria-labelledby="summary-heading">
+      <h2 class="section-title" id="summary-heading">Summary</h2>
+
+      <h3 class="subsection-title">Subscriptions</h3>
+      <dl class="stat-grid">
+        <div class="stat">
+          <dt>Total subscriptions</dt>
+          <dd>{{ summary.total_subscriptions }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Unique emails</dt>
+          <dd>{{ summary.unique_emails }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Confirmed</dt>
+          <dd>{{ summary.confirmed }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Unconfirmed</dt>
+          <dd>{{ summary.unconfirmed }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Active</dt>
+          <dd>{{ summary.active }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Inactive</dt>
+          <dd>{{ summary.inactive }}</dd>
+        </div>
+      </dl>
+
+      <h3 class="subsection-title">New users</h3>
+      <dl class="stat-grid">
+        <div class="stat">
+          <dt>Last 7 days</dt>
+          <dd>{{ summary.new_last_7_days }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Last 30 days</dt>
+          <dd>{{ summary.new_last_30_days }}</dd>
+        </div>
+      </dl>
+
+      <h3 class="subsection-title">Profile completeness</h3>
+      <dl class="stat-grid">
+        <div class="stat">
+          <dt>Basic info only</dt>
+          <dd>{{ summary.basic_only }}</dd>
+        </div>
+        <div class="stat">
+          <dt>With skills</dt>
+          <dd>{{ summary.with_skills }}</dd>
+        </div>
+        <div class="stat">
+          <dt>With experience</dt>
+          <dd>{{ summary.with_experience }}</dd>
+        </div>
+        <div class="stat">
+          <dt>With education</dt>
+          <dd>{{ summary.with_education }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Any extended info</dt>
+          <dd>{{ summary.with_any_extended }}</dd>
+        </div>
+        <div class="stat">
+          <dt>All three</dt>
+          <dd>{{ summary.with_all_three }}</dd>
+        </div>
+      </dl>
+      <p class="section-hint">Extended info is any skills, experience, or education row.</p>
+    </section>
+
+    <section class="analytics-section" aria-labelledby="users-heading">
+      <h2 class="section-title" id="users-heading">Users</h2>
+
+      <form class="filter-form" method="get" action="{{ url_for('backoffice.analytics') }}" role="search" aria-label="Filter users">
+        <div class="filter-field">
+          <label class="field-label" for="analytics-q">Search by email</label>
+          <input class="input" type="search" id="analytics-q" name="q" value="{{ q }}" autocomplete="off" placeholder="name@example.com">
+        </div>
+        <div class="filter-field">
+          <label class="field-label" for="analytics-state">State</label>
+          <div class="select-wrap">
+            <select class="input" id="analytics-state" name="state">
+              {% for option in states %}
+              <option value="{{ option }}"{% if option == state %} selected{% endif %}>{{ option|capitalize }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="filter-actions">
+          <button type="submit" class="btn">Apply filters</button>
+          {% if q or state != 'all' %}
+          <a class="btn btn--ghost" href="{{ url_for('backoffice.analytics') }}">Clear filters</a>
+          {% endif %}
+        </div>
+      </form>
+
+      {% if users.items %}
+      <div class="table-scroll" role="region" aria-label="Users table" tabindex="0">
+        <table class="data-table">
+          <caption>Users ({{ users.total }} total)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Email</th>
+              <th scope="col">Position</th>
+              <th scope="col">Location</th>
+              <th scope="col">Job type</th>
+              <th scope="col">Country</th>
+              <th scope="col">Joined</th>
+              <th scope="col">Confirmed</th>
+              <th scope="col">Active</th>
+              <th scope="col">Skills</th>
+              <th scope="col">Experience</th>
+              <th scope="col">Education</th>
+              <th scope="col">Alerts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in users.items %}
+            <tr>
+              <th scope="row" class="cell-email">{{ row.email }}</th>
+              <td>{{ row.position }}</td>
+              <td>{{ row.location }}</td>
+              <td>{{ row.job_type }}</td>
+              <td>{{ row.country_code or '—' }}</td>
+              <td>{% if row.created_at %}<time datetime="{{ row.created_at.isoformat() }}">{{ row.created_at.strftime('%Y-%m-%d') }}</time>{% else %}—{% endif %}</td>
+              <td>{% if row.is_confirmed %}<span class="status status--ok">Confirmed</span>{% else %}<span class="status status--muted">Unconfirmed</span>{% endif %}</td>
+              <td>{% if row.is_active %}<span class="status status--ok">Active</span>{% else %}<span class="status status--muted">Inactive</span>{% endif %}</td>
+              <td class="cell-num">{{ row.skills_count }}</td>
+              <td class="cell-num">{{ row.experiences_count }}</td>
+              <td class="cell-num">{{ row.educations_count }}</td>
+              <td class="cell-actions">
+                <form class="inline-form" method="post" action="{{ url_for('backoffice.analytics_set_active', user_id=row.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="active" value="{{ 'false' if row.is_active else 'true' }}">
+                  <input type="hidden" name="next" value="{{ next_path }}">
+                  <button type="submit" class="btn btn--sm{% if row.is_active %} btn--ghost{% endif %}">{{ 'Pause alerts for ' ~ row.email if row.is_active else 'Resume alerts for ' ~ row.email }}</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty-state">No users match these filters.</p>
+      {% endif %}
+
+      {% if users.total_pages > 1 %}
+      <nav class="pagination" aria-label="Users pagination">
+        {% if prev_url %}
+        <a class="btn btn--ghost btn--sm" href="{{ prev_url }}" rel="prev">Previous</a>
+        {% else %}
+        <button type="button" class="btn btn--ghost btn--sm" disabled>Previous</button>
+        {% endif %}
+        <p class="pagination-status">Page {{ users.page }} of {{ users.total_pages }}</p>
+        {% if next_url %}
+        <a class="btn btn--ghost btn--sm" href="{{ next_url }}" rel="next">Next</a>
+        {% else %}
+        <button type="button" class="btn btn--ghost btn--sm" disabled>Next</button>
+        {% endif %}
+      </nav>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

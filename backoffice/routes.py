@@ -1,7 +1,8 @@
-"""Backoffice gate, auth and test-email routes."""
+"""Backoffice gate, auth, test-email and analytics routes."""
 from __future__ import annotations
 
 import time
+from urllib.parse import urlencode
 
 from flask import (
     abort,
@@ -14,6 +15,9 @@ from flask import (
     url_for,
 )
 from logger_utils import create_logger
+
+from application import backoffice_analytics
+from db.database_service import UserManager
 
 from . import backoffice_bp
 from . import service
@@ -145,3 +149,88 @@ def emails_send():
         "success",
     )
     return redirect(url_for("backoffice.emails"), code=303)
+
+
+def _analytics_url(*, q: str = "", state: str = "all", page: int = 1) -> str:
+    params = []
+    if q:
+        params.append(("q", q))
+    if state != "all":
+        params.append(("state", state))
+    if page != 1:
+        params.append(("page", page))
+    base = url_for("backoffice.analytics")
+    if not params:
+        return base
+    return f"{base}?{urlencode(params)}"
+
+
+@backoffice_bp.route("/analytics", methods=["GET"])
+def analytics():
+    token = service.ensure_csrf_token(session)
+    q = service.normalize_analytics_query(request.args.get("q"))
+    state = service.normalize_analytics_state(request.args.get("state"))
+    page = service.parse_page(request.args.get("page"))
+    summary = backoffice_analytics.get_summary()
+    users = backoffice_analytics.list_users(q=q, state=state, page=page)
+    q = users.q
+    state = users.state
+    next_path = _analytics_url(q=q, state=state, page=users.page)
+    prev_url = (
+        _analytics_url(q=q, state=state, page=users.page - 1)
+        if users.page > 1
+        else None
+    )
+    next_url = (
+        _analytics_url(q=q, state=state, page=users.page + 1)
+        if users.page < users.total_pages
+        else None
+    )
+    return render_template(
+        "backoffice/analytics.html",
+        authed=True,
+        active_tab="analytics",
+        csrf_token=token,
+        summary=summary,
+        users=users,
+        q=q,
+        state=state,
+        states=service.ANALYTICS_STATES,
+        next_path=next_path,
+        prev_url=prev_url,
+        next_url=next_url,
+    )
+
+
+@backoffice_bp.route("/analytics/users/<user_id>/active", methods=["POST"])
+def analytics_set_active(user_id):
+    if not service.validate_csrf(session, request.form.get("csrf_token")):
+        abort(400)
+    if not service.is_same_origin(request):
+        abort(400)
+    target = service.parse_active_target(request.form.get("active"))
+    if target is None:
+        abort(400)
+    next_path = service.safe_analytics_next(request.form.get("next"))
+
+    user = UserManager().get_user(user_id)
+    if user is None:
+        flash("User not found.", "error")
+        return redirect(next_path, code=303)
+
+    previous = bool(user.is_active)
+    if previous != target:
+        UserManager().set_user_active(user_id, target)
+        logger.info(
+            f"Backoffice audit: user_id={user_id} alerts_active={target}"
+        )
+        if target is False:
+            flash(f"Alerts paused for {user.email}.", "success")
+        else:
+            flash(f"Alerts resumed for {user.email}.", "success")
+    else:
+        if target is False:
+            flash(f"Alerts are already paused for {user.email}.", "info")
+        else:
+            flash(f"Alerts are already active for {user.email}.", "info")
+    return redirect(next_path, code=303)

@@ -222,9 +222,9 @@ def notify_jobs(
 
 
 def notify_all_confirmed_users() -> None:
-    """One pass over every confirmed user. Caller supplies the app context."""
+    """One pass over every confirmed, active user. Caller supplies the app context."""
     started = time.monotonic()
-    users = UserManager().get_confirmed_users()
+    users = UserManager().get_notified_users()
     # Per-run cache: users with identical search criteria share scrape results
     # instead of paying the Google 60s throttle + browser renders once each.
     jobs_cache: dict = {}
@@ -239,7 +239,7 @@ def notify_all_confirmed_users() -> None:
                 f"notify_user finished for {user.email} in {time.monotonic() - user_started:.1f}s"
             )
     logger.info(
-        f"notify_all_confirmed_users processed {len(users)} user(s) "
+        f"notify_all_confirmed_users processed {len(users)} confirmed active user(s) "
         f"in {time.monotonic() - started:.1f}s"
     )
 
@@ -274,6 +274,12 @@ def _match_jobs_concurrently(candidates, user_profile) -> dict:
 
 
 def notify_user(user, jobs_cache: Optional[dict] = None):
+    if not user.is_confirmed or not user.is_active:
+        logger.info(
+            f"Skipping notify_user for {user.email}: "
+            f"confirmed={bool(user.is_confirmed)}, active={bool(user.is_active)}"
+        )
+        return
     found_jobs = find_jobs(
         user.position, user.location, user.job_type,
         country_code=getattr(user, 'country_code', None),

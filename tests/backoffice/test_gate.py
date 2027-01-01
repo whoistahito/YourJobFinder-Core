@@ -9,9 +9,11 @@ DISABLED_ROUTES = [
     ("GET", "/backoffice"),
     ("GET", "/backoffice/login"),
     ("GET", "/backoffice/emails"),
+    ("GET", "/backoffice/analytics"),
     ("POST", "/backoffice/login"),
     ("POST", "/backoffice/logout"),
     ("POST", "/backoffice/emails/send"),
+    ("POST", "/backoffice/analytics/users/x/active"),
     ("GET", "/backoffice/unknown"),
 ]
 
