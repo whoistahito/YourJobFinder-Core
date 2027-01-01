@@ -35,6 +35,7 @@ MONO = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation
 
 SITE_URL = "https://yourjobfinder.website"
 UNSUBSCRIBE_URL = "https://yourjobfinder.website/unsubscribe/process"
+TAGLINE = "Your job search on autopilot."
 
 
 # ── Small HTML helpers ───────────────────────────────────────────────────────
@@ -75,7 +76,8 @@ def _brand_mark(dark: bool = False) -> str:
 def _badge(label: str, *, bg: str = BRAND_BLUE, color: str = "#FFFFFF",
            border: str = INK, align: str = "left") -> str:
     """Zero-radius, 2px-bordered badge (accent fill by default)."""
-    return f'''<table role="presentation" align="{align}" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+    align_attr = f' align="{align}"' if align != "left" else ""
+    return f'''<table role="presentation"{align_attr} cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
   <tr>
     <td bgcolor="{bg}" style="background-color:{bg}; border:2px solid {border}; padding:4px 9px; font-family:{FONT}; font-size:10px; line-height:1; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:{color}; white-space:nowrap;">{label}</td>
   </tr>
@@ -86,7 +88,8 @@ def _button(url: str, label: str, *, bg: str = BRAND_BLUE, color: str = "#FFFFFF
             border: str = INK, shadow: str = INK, padding: str = "11px 18px",
             font_size: str = "14px", align: str = "left") -> str:
     """Flat square button with a hard 4px offset shadow (no blur, no radius)."""
-    return f'''<table role="presentation" align="{align}" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+    align_attr = f' align="{align}"' if align != "left" else ""
+    return f'''<table role="presentation"{align_attr} cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
   <tr>
     <td bgcolor="{shadow}" style="background-color:{shadow}; padding:0 4px 4px 0;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
@@ -236,7 +239,7 @@ def _site_footer(*, links, note: str = "") -> str:
     return f'''<tr>
   <td class="sm-px" bgcolor="{SURFACE_RAISED}" style="background-color:{SURFACE_RAISED}; border-top:2px solid {INK}; padding:20px 36px 22px 36px;">
     <p style="margin:0 0 2px 0; font-family:{FONT}; font-size:13px; line-height:1.4; font-weight:700; color:{INK};">Your Job Finder</p>
-    <p style="margin:0; font-family:{FONT}; font-size:12px; line-height:1.5; color:{INK_SUB};">One email a day, only when something fits.</p>
+    <p style="margin:0; font-family:{FONT}; font-size:12px; line-height:1.5; color:{INK_SUB};">{TAGLINE}</p>
     <p style="margin:14px 0 0 0; padding:12px 0 0 0; border-top:1px solid {SURFACE_BORDER}; font-family:{FONT}; font-size:11.5px; line-height:1.7; color:{INK_SUB};">{nav}</p>
     <p style="margin:8px 0 0 0; font-family:{FONT}; font-size:11px; line-height:1.5; color:{INK_FAINT};">{note_part}&copy; {year} Your Job Finder</p>
   </td>
@@ -439,7 +442,7 @@ def get_html_template(html_content, email, position, location):
 
 
 # ── Transactional action emails ──────────────────────────────────────────────
-def _action_email(pill: str, title: str, body: str, cta_url: Optional[str], cta_label: str) -> str:
+def _action_email(title: str, body: str, cta_url: Optional[str], cta_label: str) -> str:
     """Single-panel transactional email in the site's panel design language."""
     cta_block = f"{_spacer(24)}{_button(cta_url, cta_label, font_size='15px')}" if cta_url else ""
     note = (
@@ -449,9 +452,7 @@ def _action_email(pill: str, title: str, body: str, cta_url: Optional[str], cta_
     inner = f'''<tr>
   <td class="sm-px" style="padding:32px 36px 30px 36px;">
     {_brand_mark(dark=False)}
-    {_spacer(24)}
-    {_badge(pill, bg=BRAND_BLUE, border=INK, align="left")}
-    {_spacer(14)}
+    {_spacer(22)}
     <h1 class="sm-h1" style="margin:0 0 10px 0; font-family:{FONT}; font-size:30px; line-height:1.08; font-weight:700; letter-spacing:-0.02em; color:{INK};">{_esc(title)}</h1>
     <p style="margin:0; font-family:{FONT}; font-size:15px; line-height:1.6; color:{INK_SUB};">{_esc(body)}</p>
     {cta_block}
@@ -460,7 +461,7 @@ def _action_email(pill: str, title: str, body: str, cta_url: Optional[str], cta_
 </tr>
 <tr>
   <td class="sm-px" style="padding:16px 36px 20px 36px; border-top:2px solid {INK};">
-    <p style="margin:0; font-family:{FONT}; font-size:11px; line-height:1.55; color:{INK_FAINT};">Your Job Finder <span style="color:{SURFACE_MUTED};">&middot;</span> One email a day, only when something fits. <span style="color:{SURFACE_MUTED};">&middot;</span> <a href="{SITE_URL}" style="color:{INK_SUB}; text-decoration:underline;">yourjobfinder.website</a> <span style="color:{SURFACE_MUTED};">&middot;</span> &copy; {datetime.date.today().year}</p>
+    <p style="margin:0; font-family:{FONT}; font-size:11px; line-height:1.55; color:{INK_FAINT};">Your Job Finder <span style="color:{SURFACE_MUTED};">&middot;</span> {TAGLINE} <span style="color:{SURFACE_MUTED};">&middot;</span> <a href="{SITE_URL}" style="color:{INK_SUB}; text-decoration:underline;">yourjobfinder.website</a> <span style="color:{SURFACE_MUTED};">&middot;</span> &copy; {datetime.date.today().year}</p>
   </td>
 </tr>'''
     return _document(
@@ -473,7 +474,6 @@ def _action_email(pill: str, title: str, body: str, cta_url: Optional[str], cta_
 def get_login_message(login_url):
     """Magic-link sign-in email: one-time, 30-minute link to the dashboard."""
     return _action_email(
-        "Sign in",
         "Your sign-in link",
         "Click below to open your matches dashboard. The link works once and expires in 30 minutes.",
         login_url,
@@ -484,7 +484,6 @@ def get_login_message(login_url):
 def get_signup_nudge_message():
     """Sent to login attempts from unknown emails: no account leak, just a nudge."""
     return _action_email(
-        "Hello",
         "We don't have this email yet",
         "There is no job-alert subscription for this address. Set one up on the site: "
         "tell us your role, job type and location and we scan for matches daily.",

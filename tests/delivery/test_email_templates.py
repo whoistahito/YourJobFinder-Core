@@ -98,6 +98,7 @@ def test_welcome_email_is_on_brand_and_keeps_the_confirm_cta():
     assert "Set your preferences" in out  # the site's three-step explainer
     assert "#006BD2" in out
     assert "#101631" in out  # night hero stage
+    assert "Your job search on autopilot." in out
     assert "border-radius" not in out
     assert "radial-gradient" not in out
     assert "#6366f1" not in out
@@ -129,6 +130,8 @@ def test_daily_email_is_lean():
     # No greeting paragraph between the hero and the first card.
     assert "A short list" not in out
     assert "Curated matches" in out
+    assert "Your job search on autopilot." in out
+    assert "One email a day" not in out
 
 
 def test_action_emails_carry_the_site_cta_and_brand():
@@ -137,11 +140,17 @@ def test_action_emails_carry_the_site_cta_and_brand():
     assert "Open my dashboard" in login
     assert "#006BD2" in login
     assert "border-radius" not in login
+    assert "Your job search on autopilot." in login
+    assert "One email a day" not in login
+    assert "Sign in" not in login  # no badge above the headline
 
     nudge = get_signup_nudge_message()
     assert 'href="https://yourjobfinder.website"' in nudge
     assert "Set up job alerts" in nudge
     assert "#006BD2" in nudge
+    assert "Your job search on autopilot." in nudge
+    assert "One email a day" not in nudge
+    assert "Hello" not in nudge  # no badge above the headline
 
 
 def test_notify_jobs_numbers_cards_and_subject_counts_matches():
