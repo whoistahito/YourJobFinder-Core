@@ -106,11 +106,17 @@ def test_welcome_email_is_on_brand_and_keeps_the_confirm_cta():
 def test_welcome_is_hero_criteria_cta_footer_only():
     out = get_welcome_message("https://api.yourjobfinder.website/confirm/tok")
 
-    powers_at = out.index("What powers matching")
-    cta_at = out.index("Confirm email")
+    criteria_at = out.index("Your criteria")
+    cta_at = out.index("Confirm email", criteria_at)
 
-    # The single confirm action sits after the criteria.
-    assert powers_at < cta_at
+    # The hero leads with the confirm instruction, then criteria and the CTA.
+    assert "Confirm your email to start job search." in out
+    assert "Monitoring started" not in out
+    assert criteria_at < cta_at
+    # The old heading and CTA-led band are gone.
+    assert "What powers matching" not in out
+    assert "Confirm your email to start matching" not in out
+    assert "One step left" not in out
     # The hero subline is gone; the headline leads straight into the criteria.
     assert "We now monitor" not in out
     assert "No spam" not in out

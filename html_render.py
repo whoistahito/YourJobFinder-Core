@@ -225,23 +225,11 @@ def _site_footer(*, links, note: str = "") -> str:
 
 # ── Welcome / confirmation email ─────────────────────────────────────────────
 def get_welcome_message(confirm_url):
-    """Welcome email: night hero, the matching criteria, one big confirm CTA."""
+    """Welcome email: night hero, the criteria, and the confirm CTA in one panel."""
     hero = _hero_band(
         badge="Welcome",
-        headline="Monitoring started.",
+        headline="Confirm your email to start job search.",
     )
-
-    powers = f'''<tr>
-  <td class="sm-px" style="padding:28px 36px 26px 36px;">
-    <h2 style="margin:0 0 16px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">What powers matching</h2>
-    {_field_grid([
-        ("Role focus", "Role and related titles"),
-        ("Job type", "Your preference"),
-        ("Location", "Your preference"),
-        ("Filters", "Recency and source quality"),
-    ])}
-  </td>
-</tr>'''
 
     confirm_cta = _button(
         confirm_url,
@@ -251,10 +239,16 @@ def get_welcome_message(confirm_url):
         align="center",
     )
 
-    cta_band = f'''<tr>
-  <td class="sm-px" bgcolor="{BRAND_BLUE_LIGHT}" style="background-color:{BRAND_BLUE_LIGHT}; padding:26px 36px 28px 36px;">
-    <p style="margin:0 0 8px 0; font-family:{FONT}; font-size:10.5px; line-height:1; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:{BRAND_BLUE_DEEP};">One step left</p>
-    <p style="margin:0 0 18px 0; font-family:{FONT}; font-size:20px; line-height:1.25; font-weight:700; letter-spacing:-0.01em; color:{INK};">Confirm your email to start matching.</p>
+    criteria = f'''<tr>
+  <td class="sm-px" style="padding:28px 36px 30px 36px;">
+    <h2 style="margin:0 0 16px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">Your criteria</h2>
+    {_field_grid([
+        ("Role focus", "Role and related titles"),
+        ("Job type", "Your preference"),
+        ("Location", "Your preference"),
+        ("Filters", "Recency and source quality"),
+    ])}
+    {_spacer(24)}
     {confirm_cta}
   </td>
 </tr>'''
@@ -271,15 +265,13 @@ def get_welcome_message(confirm_url):
     inner = "\n".join([
         hero,
         _rule_row(),
-        powers,
-        _rule_row(),
-        cta_band,
+        criteria,
         footer,
     ])
     return _document(
         "Confirm your email \u00b7 Your Job Finder",
         _framed_card(inner),
-        preheader="One click to confirm your alert and start matching.",
+        preheader="One click to confirm your alert and start your job search.",
     )
 
 
