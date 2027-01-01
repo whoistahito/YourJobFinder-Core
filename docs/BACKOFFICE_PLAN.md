@@ -120,80 +120,95 @@ Everything here is internal: no public links, no indexing, no caching.
   text, reduced-motion respected. No JS required for phase 1 (no dead tabs or
   custom dialogs).
 
-## Phase 2 — Analytics + active/inactive users (next, plan only)
+## Phase 2 — Analytics + active/inactive users (implemented)
 
 ### Data model
-- Add `users.is_active` boolean, not null, default `true` via one migration
-  revising `j0k1l2m3n4o5`: `batch_alter_table('users')` adding
+- `users.is_active` boolean, not null, default `true`, added via migration
+  `k1l2m3n4o5p6` (revises `j0k1l2m3n4o5`): `batch_alter_table('users')` adds
   `sa.Column('is_active', sa.Boolean(), nullable=False, server_default=sa.true())`
   (server default backfills existing rows atomically; matches existing
-  migration style). Model gets `default=True`. Keep the server default like
-  `is_new` does. Postgres-native partial/composite indexes can wait until
-  analytics volume justifies them; low-selectivity boolean index not now.
+  migration style). Model has Python-side `default=True`. The server default
+  stays like `is_new` does. Postgres-native partial/composite indexes can wait
+  until analytics volume justifies them; low-selectivity boolean index not now.
 - **Active** means: eligible for the daily scrape/digest ("muted, not locked
-  out"). Inactive users are skipped by `notify_all_confirmed_users()` via a new
-  `UserManager.get_notified_users()` (confirmed AND active); `notify_user()`
-  also guards once. Confirmation remains governed only by `is_confirmed`.
+  out"). `notify_all_confirmed_users()` reads
+  `UserManager.get_notified_users()` (confirmed AND active);
+  `notify_user()` also guards once at entry and skips unconfirmed or inactive
+  users before scraping. Confirmation remains governed only by `is_confirmed`.
   Inactive users can still sign in (magic links) and view dashboard/profile/
   matches; reactivating resumes alerts. Public re-signup of an inactive
-  subscription leaves `is_active` unchanged (admin decision wins); open
-  question whether to show any message.
-- `UserManager.set_user_active(user_id, active)` returns the user, idempotent;
-  admin toggle posts an explicit target value (not flip), CSRF-protected, PRG,
-  logs an audit line only when the value changes.
-- Analytics queries live in a dedicated service (e.g.
-  `application/backoffice_analytics.py`), not `UserManager`:
-  - summary: subscriptions (rows), unique emails, confirmed/unconfirmed,
-    active/inactive, new in 7/30 days;
+  subscription leaves `is_active` unchanged (admin decision wins; duplicate
+  signup flow unchanged, no new message). `UserManager.get_confirmed_users()`
+  remains for compatibility.
+- `UserManager.set_user_active(user_id, active)` returns the user or `None`,
+  idempotent (commits only when the value changes); admin toggle posts an
+  explicit target value (not flip), CSRF-protected, PRG, logs an audit line
+  only when the value changes.
+- Analytics queries live in `application/backoffice_analytics.py` (not
+  `UserManager`), exposing frozen dataclasses `AnalyticsSummary`,
+  `AnalyticsUser`, `UsersPage` and `get_summary(now=None)` /
+  `list_users(q="", state="all", page=1, per_page=50)`:
+  - summary: subscriptions (rows), unique emails (`count(distinct lower(email))`),
+    confirmed/unconfirmed, active/inactive, new in 7/30 days;
   - profile completeness: basic-only = no skill/experience/education rows;
     with skills / experience / education / any extended / all three;
-  - use `EXISTS` predicates inside filtered aggregates and correlated scalar
-    subqueries for per-user counts (no relationship N+1; SQLite + Postgres
-    compatible);
+  - `EXISTS` predicates inside `coalesce(sum(case(...)))` aggregates; one
+    summary SELECT and exactly two SELECTs per users page (count + page with
+    correlated scalar subqueries for per-user counts; no relationship N+1;
+    SQLite + Postgres compatible);
   - users table query: `created_at desc, id desc`, escaped `.ilike` email
-    search, state filter, separate count, pagination (50/page).
+    search, state filter, separate count, pagination (50/page, page clamped
+    to `[1, total_pages]`, `total_pages >= 1`).
 
 ### Analytics page (`/backoffice/analytics`)
-- Summary cards:
+- `GET /backoffice/analytics` (authenticated, nav tab Analytics) renders
+  summary cards:
   - total subscriptions, unique emails, confirmed, unconfirmed, active,
     inactive;
   - new users in the last 7 and 30 days;
   - profile completeness: basic info only (no skills/experience/education),
     with skills, with experience, with education, with any extended info,
     with all three (counts; basic fields are email/position/location/job_type).
-- Users table (paginated, 50/page, semantic `<caption>` + `scope` headers):
+- Users table (paginated, 50/page, semantic `<caption>` + `scope` headers,
+  responsive horizontal-scroll region with its own focus outline):
   - email, position, location, job type, country, joined date (`created_at`),
-    confirmed, active, counts of skills/experience/education;
-  - search/filter by email or state (all/active/inactive/confirmed/
+    confirmed, active (text chips, not color alone), counts of
+    skills/experience/education;
+  - search/filter by email (`q`) or state (all/active/inactive/confirmed/
     unconfirmed), preserving query args across pagination/toggle via a
-    validated same-origin `next` path (relative only — no open redirect);
-  - active/inactive toggle per row (POST explicit target + CSRF, reversible
-    button labelled "Pause alerts for <email>" / "Resume alerts for <email>",
-    audit log; rotate fallback; inline/no-JS confirmation if desired);
+    validated relative-only same-origin `next` path (`safe_analytics_next`,
+    exact `/backoffice/analytics` path, no open redirect);
+  - active/inactive toggle per row: `POST
+    /backoffice/analytics/users/<user_id>/active` with CSRF + same-origin
+    check, hidden explicit `active=true|false` target and `next`; reversible
+    button labelled "Pause alerts for <email>" / "Resume alerts for <email>";
+    PRG with success/info/error flashes; audit log line only on actual change;
+    unknown user → flash + 303; invalid target/CSRF/origin → 400;
   - empty state: "No users match these filters."
 - Server-rendered forms; no JS required. Optional later: CSV export,
   sent-email/match counts per user (needs user_id on SentEmail; job_matches
   already has user_id), digest stats.
 
 ### Tests / rollout
-- New `tests/backoffice/` with `conftest.py` (monkeypatched env at fixture
-  time, `create_app`, `db.create_all`, in-memory throttle/cooldown reset,
-  HTTPS `base_url="https://localhost"` so Secure cookies round-trip, CSRF
-  extractor helper).
-- Route tests: gate (unconfigured → 404, unauthenticated → redirect), login
-  (success/failure/backoff/success-reset, session fixation, cookie flags),
-  CSRF rejection, logout, headers (`X-Robots-Tag: noindex`, no-store),
-  email tester (each template, invalid input, sender, `[TEST]` subject,
-  placeholder link, no `User`/`SentEmail`/`MatchedJob` changes, cooldown,
-  send failure surfaced, PRG + flash), `send_email` fail-soft contract
-  unchanged. Avoid flaky clock tests: inject/patch monotonic clock.
-- Analytics tests with seeded users covering each count, search/filter,
-  pagination, active toggle idempotency, and pipeline exclusion of inactive
-  users; verify migration upgrade backfills `true` on a seeded SQLite DB.
+- `tests/backoffice/` fixtures: monkeypatched env at fixture time,
+  `create_app`, `db.create_all`, in-memory cooldown reset, HTTPS
+  `base_url="https://localhost"` so Secure cookies round-trip, CSRF extractor.
+- Route tests: gate (unconfigured → 404 including analytics/toggle,
+  unauthenticated → redirect), login/logout/session hardening, CSRF/origin
+  rejection, headers (`X-Robots-Tag: noindex`, no-store), email tester
+  (templates, invalid input, sender, `[TEST]`, placeholders, no DB changes,
+  cooldown, failures), `send_email` fail-soft contract unchanged, analytics
+  helpers/render/search/filter/pagination/toggle/audit/XSS escaping.
+- Data tests: analytics summary/page counts + query bounds + boundaries;
+  active-user manager + direct `notify_user` guard + pipeline exclusion;
+  inactive sign-in/dashboard/profile/matches + duplicate signup + confirm
+  behavior; migration test verifies upgrade backfills `true`, keeps server
+  default/rows/child rows, and downgrade preserves rows on seeded SQLite DB.
 - Coolify: add `BACKOFFICE_PASSWORD` (and optional `BACKOFFICE_SECRET`) to the
   core app env; redeploy. The current Coolify token is read-only, so the env
   var must be added manually in Coolify before the gate is reachable.
-- Existing tests must keep passing unchanged: env read inside `create_app`,
+  Migration runs automatically via the compose `migrate` service on deploy.
+- Existing tests stay passing unchanged: env read inside `create_app`,
   `send_email` default remains fail-soft, `create_app` new args optional.
 
 ## Module layout (implementation)
@@ -201,9 +216,12 @@ Everything here is internal: no public links, no indexing, no caching.
 ```
 backoffice/
   __init__.py      # blueprint + create_backoffice_blueprint()
-  routes.py        # gate, login/logout, emails tester (analytics later)
-  service.py       # test-email builders/validation/cooldown, password check
-  templates/backoffice/{base.html, login.html, emails.html, _macros.html}
+  routes.py        # gate, login/logout, emails tester, analytics + active toggle
+  service.py       # auth/CSRF/origin, test-email validation/cooldown,
+                   # analytics query/state/page/target/next helpers
+  templates/backoffice/{base.html, login.html, emails.html, analytics.html}
+application/backoffice_analytics.py  # summary + paginated users queries
+migrations/versions/k1l2m3n4o5p6_add_is_active_to_users.py
 ```
 
 - Blueprint owns its root and `template_folder="templates"` (Flask's app root
@@ -216,13 +234,14 @@ backoffice/
 - Templates use relative `url_for("backoffice.…")`; auth guard redirects to
   login; unset password → 404 before touching `session`.
 
-## Phase 2 decisions to confirm before building
+## Phase 2 decisions (confirmed)
 
 - Inactive users keep logging in/dashboard access; only daily digest is
   muted. Public re-signup leaves inactive subscriptions inactive.
 - Analytics counts subscriptions (user rows) as primary, unique emails
-  separately; "basic" = signup fields only, "extended" = skills/experience/
-  education.
-- Whether `SentEmail` should get a `user_id` for future per-user send stats
-  (out of scope until needed).
+  separately (case-insensitive distinct); "basic" = signup fields only,
+  "extended" = skills/experience/education. Pagination clamps out-of-range
+  pages and `total_pages` is at least 1.
+- `SentEmail` stays without `user_id` for now; per-user send stats are out of
+  scope until needed.
 
