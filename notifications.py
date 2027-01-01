@@ -46,7 +46,7 @@ def send_welcome_email(user) -> None:
     confirm_url = f"https://api.yourjobfinder.website/confirm/{user.confirmation_token}"
     send_email(
         get_welcome_message(confirm_url),
-        "Welcome to Your Job Finder! Please Confirm Email",
+        "Confirm your email · Your Job Finder",
         user.email,
         is_html=True,
         sender=CloudflareCredential.get_welcome_from(),
@@ -139,11 +139,16 @@ def notify_jobs(
         reverse=True,
     )
 
-    html_content = ''.join(create_job_card(job) for job in sorted_jobs)
+    html_content = ''.join(
+        create_job_card(job, index=i) for i, job in enumerate(sorted_jobs, start=1)
+    )
     html_template = get_html_template(html_content, email, position, location)
+    count = len(sorted_jobs)
+    target = (position or "").strip() or "your alert"
+    subject = f"{count} new match{'es' if count != 1 else ''} for {target}"
     send_email(
         html_template,
-        "Found some job opportunities for you!",
+        subject,
         email,
         is_html=True,
         sender=CloudflareCredential.get_notification_from(),
