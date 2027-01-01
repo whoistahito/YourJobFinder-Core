@@ -8,7 +8,7 @@ circular import.
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from db.database_service import UserManager, UserEmailManager
@@ -29,6 +29,10 @@ logger = create_logger("notifications")
 
 JOB_MATCH_THRESHOLD = 0.35
 DEFAULT_JOB_MATCH_WORKERS = 4
+WELCOME_SUBJECT = "Confirm your email · Your Job Finder"
+TEST_EMAIL_PLACEHOLDER_URL = "https://yourjobfinder.website/#test-email"
+TEST_SAMPLE_POSITION = "Senior Backend Engineer"
+TEST_SAMPLE_LOCATION = "Berlin, Germany"
 
 
 def _job_match_workers() -> int:
@@ -46,10 +50,72 @@ def send_welcome_email(user) -> None:
     confirm_url = f"https://api.yourjobfinder.website/confirm/{user.confirmation_token}"
     send_email(
         get_welcome_message(confirm_url),
-        "Confirm your email · Your Job Finder",
+        WELCOME_SUBJECT,
         user.email,
         is_html=True,
         sender=CloudflareCredential.get_welcome_from(),
+    )
+
+
+def _sample_test_jobs() -> list[JobPostingModel]:
+    today = date.today()
+    return [
+        JobPostingModel(
+            title="Senior Backend Engineer",
+            company="Northwind Labs",
+            link="https://example.com/jobs/northwind-labs-senior-backend-engineer",
+            location="Berlin, Germany",
+            date_posted=today - timedelta(days=1),
+        ),
+        JobPostingModel(
+            title="Backend Engineer (Python)",
+            company="Acme Robotics",
+            link="https://example.com/jobs/acme-robotics-backend-engineer-python",
+            location="Remote",
+            date_posted=today,
+        ),
+        JobPostingModel(
+            title="Platform Engineer",
+            company="Contoso Logistics",
+            link="https://example.com/jobs/contoso-logistics-platform-engineer",
+            location="Amsterdam, Netherlands",
+            date_posted=today - timedelta(days=2),
+        ),
+    ]
+
+
+def send_test_welcome(email: str) -> bool:
+    """Backoffice test: welcome email with a safe placeholder confirm URL."""
+    return send_email(
+        get_welcome_message(TEST_EMAIL_PLACEHOLDER_URL),
+        f"[TEST] {WELCOME_SUBJECT}",
+        email,
+        is_html=True,
+        sender=CloudflareCredential.get_welcome_from(),
+        raise_on_error=True,
+    )
+
+
+def send_test_found_jobs(email: str) -> bool:
+    """Backoffice test: 3 fixed sample job cards; no DB writes."""
+    jobs = _sample_test_jobs()
+    html_content = "".join(
+        create_job_card(job, index=i) for i, job in enumerate(jobs, start=1)
+    )
+    html_template = get_html_template(
+        html_content,
+        email,
+        TEST_SAMPLE_POSITION,
+        TEST_SAMPLE_LOCATION,
+        unsubscribe_url=TEST_EMAIL_PLACEHOLDER_URL,
+    )
+    return send_email(
+        html_template,
+        f"[TEST] 3 new matches for {TEST_SAMPLE_POSITION}",
+        email,
+        is_html=True,
+        sender=CloudflareCredential.get_notification_from(),
+        raise_on_error=True,
     )
 
 

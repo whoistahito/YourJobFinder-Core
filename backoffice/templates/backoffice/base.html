@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Backoffice · Your Job Finder{% endblock %}</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500;700&amp;display=swap">
+  <style>
+    :root {
+      color-scheme: light;
+      --base: #FDFBF9;
+      --raised: #F9F6F3;
+      --float: #F2F0EC;
+      --border: #DBD7D2;
+      --muted: #BBB6B2;
+      --ink: #14110F;
+      --sub: #3B3734;
+      --faint: #8A8582;
+      --blue: #006BD2;
+      --blue-deep: #004DA6;
+      --blue-light: #D6EFFF;
+      --night: #101631;
+      --night-sub: #B3B7C5;
+      --success: #007F43;
+      --success-light: #E0F5E6;
+      --danger: #C90019;
+      --danger-light: #FFE7E4;
+      --font-sans: 'Geist', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--base);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 5vw, 2.5rem);
+      font-weight: 700;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    p {
+      margin: 0;
+    }
+
+    strong {
+      font-weight: 600;
+    }
+
+    code {
+      padding: 0.08em 0.35em;
+      background: var(--float);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 0.875em;
+      font-weight: 500;
+    }
+
+    a {
+      color: var(--blue-deep);
+      text-decoration: underline;
+      text-underline-offset: 0.18em;
+    }
+
+    a:hover {
+      color: var(--ink);
+    }
+
+    :where(a, button, input, select, textarea):focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 3px;
+    }
+
+    #main-content:focus {
+      outline: none;
+    }
+
+    .skip-link {
+      position: absolute;
+      top: 0.75rem;
+      left: -9999px;
+      z-index: 100;
+      display: inline-block;
+      padding: 0.75rem 1rem;
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--base);
+      box-shadow: 4px 4px 0 var(--blue);
+      color: var(--ink);
+      font-size: 0.875rem;
+      font-weight: 600;
+      line-height: 1.2;
+      text-decoration: none;
+    }
+
+    .skip-link:focus {
+      left: 0.75rem;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: 72rem;
+      margin-inline: auto;
+      padding-inline: 1.5rem;
+    }
+
+    /* Header / top bar */
+    .site-header {
+      background: var(--base);
+      border-bottom: 2px solid var(--ink);
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1.5rem;
+      padding-block: 1rem;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.625rem;
+      min-width: 0;
+    }
+
+    .brand-tile {
+      display: inline-grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 2rem;
+      height: 2rem;
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--blue);
+      box-shadow: 2px 2px 0 var(--ink);
+      color: #FFFFFF;
+      font-size: 1rem;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    .brand-word {
+      color: var(--ink);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .brand-tag {
+      padding-left: 0.625rem;
+      border-left: 2px solid var(--border);
+      color: var(--sub);
+      font-size: 0.6875rem;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1.25rem;
+    }
+
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 1.25rem;
+    }
+
+    .nav-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 2.5rem;
+      padding: 0.25rem 0;
+      border-bottom: 3px solid transparent;
+      color: var(--sub);
+      font-size: 0.75rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.12em;
+      text-decoration: none;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    a.nav-tab:hover {
+      color: var(--ink);
+    }
+
+    .nav-tab.is-active {
+      border-bottom-color: var(--blue);
+      color: var(--ink);
+    }
+
+    .nav-tab--soon {
+      cursor: default;
+    }
+
+    .soon-badge {
+      display: inline-block;
+      padding: 0.2rem 0.375rem;
+      border: 1.5px solid var(--ink);
+      border-radius: 0;
+      background: var(--float);
+      color: var(--sub);
+      font-size: 0.625rem;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .logout-form {
+      margin: 0;
+    }
+
+    .site-main {
+      flex: 1 0 auto;
+    }
+
+    /* Buttons */
+    .btn {
+      -webkit-appearance: none;
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      min-height: 3rem;
+      padding: 0.75rem 1.25rem;
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--blue);
+      box-shadow: 4px 4px 0 var(--ink);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 1rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.01em;
+      text-align: center;
+      text-decoration: none;
+      cursor: pointer;
+      transition: box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 0.18s ease;
+    }
+
+    .btn:hover {
+      box-shadow: 2px 2px 0 var(--ink);
+      transform: translate(2px, 2px);
+    }
+
+    .btn:active {
+      box-shadow: 0 0 0 var(--ink);
+      transform: translate(4px, 4px);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 3px;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      box-shadow: 4px 4px 0 var(--ink);
+      transform: none;
+    }
+
+    .btn--ghost {
+      background: var(--raised);
+      color: var(--ink);
+    }
+
+    .btn--sm {
+      min-height: 2.5rem;
+      padding: 0.45rem 0.875rem;
+      box-shadow: 3px 3px 0 var(--ink);
+      font-size: 0.8125rem;
+      letter-spacing: 0.02em;
+    }
+
+    .btn--sm:hover {
+      box-shadow: 1px 1px 0 var(--ink);
+      transform: translate(2px, 2px);
+    }
+
+    .btn--sm:active {
+      box-shadow: 0 0 0 var(--ink);
+      transform: translate(3px, 3px);
+    }
+
+    .btn--sm:disabled {
+      box-shadow: 3px 3px 0 var(--ink);
+    }
+
+    .btn--block {
+      width: 100%;
+    }
+
+    /* Form controls */
+    .field-label {
+      display: block;
+      margin: 0 0 0.5rem;
+      padding: 0;
+      color: var(--sub);
+      font-size: 0.75rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .fieldset {
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .fieldset > legend {
+      margin-bottom: 0.75rem;
+    }
+
+    .input {
+      -webkit-appearance: none;
+      appearance: none;
+      display: block;
+      width: 100%;
+      min-height: 3rem;
+      padding: 0.75rem 0.875rem;
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--float);
+      box-shadow: none;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 1rem;
+      line-height: 1.4;
+    }
+
+    .input::placeholder {
+      color: var(--faint);
+      opacity: 1;
+    }
+
+    .input:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 3px;
+    }
+
+    .hint {
+      margin: 0.5rem 0 0;
+      color: var(--sub);
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+
+    .form-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      margin-top: 1.5rem;
+    }
+
+    .form-stack > .btn {
+      margin-top: 0.25rem;
+    }
+
+    /* Radio choice cards */
+    .choice-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    .choice {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+      min-height: 4rem;
+      padding: 0.875rem 1rem;
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--raised);
+      cursor: pointer;
+      transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .choice:hover {
+      background: var(--float);
+    }
+
+    .choice:has(input:checked) {
+      background: var(--blue-light);
+      box-shadow: 3px 3px 0 var(--ink);
+    }
+
+    .choice:has(input:checked):hover {
+      background: var(--blue-light);
+    }
+
+    .choice:has(input:focus-visible) {
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+    }
+
+    .choice input[type="radio"] {
+      flex: 0 0 auto;
+      width: 1.25rem;
+      height: 1.25rem;
+      margin: 0.2rem 0 0;
+      accent-color: var(--blue);
+      cursor: pointer;
+    }
+
+    .choice-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 0;
+    }
+
+    .choice-title {
+      color: var(--ink);
+      font-size: 0.9375rem;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .choice-desc {
+      color: var(--sub);
+      font-size: 0.875rem;
+      line-height: 1.45;
+    }
+
+    /* Page frames */
+    .auth-page {
+      max-width: 26rem;
+      margin-inline: auto;
+      padding-block: clamp(2.5rem, 8vw, 4.5rem) 4rem;
+    }
+
+    .app-page {
+      max-width: 44rem;
+      margin-inline: auto;
+      padding-block: 2.25rem 4rem;
+    }
+
+    .page-head {
+      margin-bottom: 1.5rem;
+    }
+
+    .eyebrow {
+      margin: 0 0 0.625rem;
+      color: var(--blue);
+      font-size: 0.75rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    .lead {
+      max-width: 60ch;
+      margin: 0.75rem 0 0;
+      color: var(--sub);
+      font-size: 0.9375rem;
+      line-height: 1.65;
+    }
+
+    .panel {
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--raised);
+      box-shadow: 4px 4px 0 var(--ink);
+    }
+
+    .panel--auth,
+    .panel--app {
+      padding: 2rem;
+    }
+
+    .form-note {
+      margin: 1.5rem 0 0;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--sub);
+      font-size: 0.875rem;
+      line-height: 1.55;
+    }
+
+    /* Flash / alert notices */
+    .flash-region {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      padding-top: 1.75rem;
+    }
+
+    .flash {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.25rem 0.625rem;
+      padding: 0.75rem 1rem;
+      border: 2px solid var(--ink);
+      border-radius: 0;
+      background: var(--blue-light);
+      box-shadow: 3px 3px 0 var(--ink);
+      color: var(--ink);
+      font-size: 0.9375rem;
+      line-height: 1.5;
+    }
+
+    .flash--success {
+      background: var(--success-light);
+    }
+
+    .flash--error {
+      background: var(--danger-light);
+    }
+
+    .flash--info {
+      background: var(--blue-light);
+    }
+
+    .flash-label {
+      flex: 0 0 auto;
+      color: var(--ink);
+      font-size: 0.6875rem;
+      font-weight: 700;
+      line-height: 1.4;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .flash-text {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .auth-alert {
+      margin: 1.25rem 0 0;
+    }
+
+    @media (max-width: 640px) {
+      .wrap {
+        padding-inline: 1rem;
+      }
+
+      .topbar {
+        gap: 0.75rem 1rem;
+        padding-block: 0.875rem;
+      }
+
+      .topbar-actions {
+        width: 100%;
+        justify-content: space-between;
+        gap: 0.75rem 1rem;
+      }
+
+      .logout-form {
+        margin-left: auto;
+      }
+
+      .nav {
+        gap: 0.25rem 1rem;
+      }
+
+      .auth-page,
+      .app-page {
+        padding-block: 2rem 3rem;
+      }
+
+      .panel--auth,
+      .panel--app {
+        padding: 1.5rem;
+      }
+
+      .choice-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .flash-region {
+        padding-top: 1.25rem;
+      }
+    }
+
+    @media (max-width: 400px) {
+      .brand-tag {
+        display: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+
+      .btn:hover,
+      .btn:active {
+        transform: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="wrap topbar">
+      <div class="brand">
+        <span class="brand-tile" aria-hidden="true">J</span>
+        <span class="brand-word">Your Job Finder</span>
+        {% if authed|default(false) %}
+        <span class="brand-tag">Backoffice</span>
+        {% endif %}
+      </div>
+      {% if authed|default(false) %}
+      <div class="topbar-actions">
+        <nav class="nav" aria-label="Backoffice">
+          <a class="nav-tab{% if active_tab|default('') == 'emails' %} is-active{% endif %}" href="{{ url_for('backoffice.emails') }}"{% if active_tab|default('') == 'emails' %} aria-current="page"{% endif %}>Email tester</a>
+          <span class="nav-tab nav-tab--soon">Analytics <span class="soon-badge">Coming soon</span></span>
+        </nav>
+        <form class="logout-form" method="post" action="{{ url_for('backoffice.logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn--ghost btn--sm">Log out</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </header>
+
+  <main id="main-content" class="site-main" tabindex="-1">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+      <div class="wrap flash-region">
+        {% for category, message in messages %}
+          {% set cat = 'error' if category == 'error' else ('success' if category == 'success' else 'info') %}
+          <div class="flash flash--{{ cat }}" role="{{ 'alert' if cat == 'error' else 'status' }}">
+            <span class="flash-label">{{ 'Error' if cat == 'error' else ('Success' if cat == 'success' else 'Notice') }}</span>
+            <span class="flash-text">{{ message }}</span>
+          </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

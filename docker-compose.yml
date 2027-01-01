@@ -25,6 +25,8 @@ x-app-env: &app-env
   job_matcher_token: ${JOB_MATCHER_TOKEN:-}
   extractor_model: ${EXTRACTOR_MODEL:-glm-5.3-flash}
   judge_model: ${JUDGE_MODEL:-glm-5.3-flash}
+  backoffice_password: ${BACKOFFICE_PASSWORD:-}
+  backoffice_secret: ${BACKOFFICE_SECRET:-}
 
 services:
   # Holds the SSH tunnel to the remote Postgres. Listens on 0.0.0.0:5432 inside

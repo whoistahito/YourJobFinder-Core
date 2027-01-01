@@ -342,7 +342,7 @@ def create_job_card(row, index: Optional[int] = None):
 </table>'''
 
 
-def get_html_template(html_content, email, position, location):
+def get_html_template(html_content, email, position, location, *, unsubscribe_url=None):
     """Daily matches email containing job cards.
 
     Args:
@@ -350,6 +350,7 @@ def get_html_template(html_content, email, position, location):
         email: Recipient email.
         position: Target position string.
         location: Target location string.
+        unsubscribe_url: Optional override for the footer Unsubscribe href.
     """
     position_txt = _esc(position or "your role")
     location_txt = _esc(location or "")
@@ -375,9 +376,14 @@ def get_html_template(html_content, email, position, location):
         "position": position or "",
         "location": location or "",
     })
+    unsubscribe_href = (
+        unsubscribe_url
+        if unsubscribe_url is not None
+        else f"{UNSUBSCRIBE_URL}?{unsub_query}"
+    )
     footer = _site_footer(
         links=[
-            ("Unsubscribe", f"{UNSUBSCRIBE_URL}?{unsub_query}"),
+            ("Unsubscribe", unsubscribe_href),
             ("Terms & Conditions", f"{SITE_URL}/terms"),
             ("Privacy", f"{SITE_URL}/privacy"),
             ("Contact", f"{SITE_URL}/contact"),

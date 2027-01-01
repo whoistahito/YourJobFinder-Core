@@ -1,0 +1,46 @@
+{% extends "backoffice/base.html" %}
+
+{% block title %}Test emails · Your Job Finder{% endblock %}
+
+{% block content %}
+<div class="wrap">
+  <div class="app-page">
+    <div class="page-head">
+      <p class="eyebrow">Backoffice</p>
+      <h1 id="emails-heading">Test emails</h1>
+      <p class="lead">A test email is sent immediately to the address you enter. The subject is prefixed with <code>[TEST]</code>, and no accounts or database rows are created or updated.</p>
+    </div>
+    <section class="panel panel--app" aria-labelledby="emails-heading">
+      <form class="form-stack" method="post" action="{{ url_for('backoffice.emails_send') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div>
+          <label class="field-label" for="email">Recipient email</label>
+          <input class="input" type="email" id="email" name="email" required autocomplete="off" placeholder="you@domain.com" value="{{ email|default('') }}">
+          <p class="hint">Use an address you can check right now. One recipient only.</p>
+        </div>
+        <fieldset class="fieldset">
+          <legend class="field-label">Template</legend>
+          <div class="choice-grid">
+            <label class="choice" for="template-welcome">
+              <input type="radio" id="template-welcome" name="template" value="welcome"{% if selected_template|default('welcome') == 'welcome' %} checked{% endif %}>
+              <span class="choice-copy">
+                <span class="choice-title">Welcome</span>
+                <span class="choice-desc">Confirmation email sent on signup.</span>
+              </span>
+            </label>
+            <label class="choice" for="template-found-jobs">
+              <input type="radio" id="template-found-jobs" name="template" value="found_jobs"{% if selected_template|default('welcome') == 'found_jobs' %} checked{% endif %}>
+              <span class="choice-copy">
+                <span class="choice-title">Found jobs</span>
+                <span class="choice-desc">Daily digest with sample matched jobs.</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+        <button type="submit" class="btn btn--block">Send test email</button>
+      </form>
+      <p class="form-note">Both test templates use the production senders: <strong>welcome@</strong> for Welcome and <strong>notification@</strong> for Found jobs.</p>
+    </section>
+  </div>
+</div>
+{% endblock %}

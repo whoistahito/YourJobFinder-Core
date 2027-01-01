@@ -52,6 +52,23 @@ class CloudflareCredential:
 
 
 
+class BackofficeCredential:
+    @staticmethod
+    def _get(lower_name, upper_name):
+        value = os.environ.get(lower_name)
+        if value:
+            return value
+        return os.environ.get(upper_name)
+
+    @staticmethod
+    def get_password():
+        return BackofficeCredential._get("backoffice_password", "BACKOFFICE_PASSWORD")
+
+    @staticmethod
+    def get_secret():
+        return BackofficeCredential._get("backoffice_secret", "BACKOFFICE_SECRET")
+
+
 class DatabaseCredential:
     @staticmethod
     def get_db_name():

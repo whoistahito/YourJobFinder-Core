@@ -6,6 +6,8 @@ autossh sidecar in prod).
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import secrets
 import time
@@ -14,11 +16,13 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, request, jsonify, redirect
 from flask_cors import CORS
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # Register ORM models with SQLAlchemy metadata BEFORE pulling in `db` instance.
 # (Plain `import db.models` would otherwise shadow `extension.db` below.)
 import db.models  # noqa: F401
 import infrastructure.job_match_repository  # noqa: F401
+from backoffice import create_backoffice_blueprint
 from db.database_service import UserManager
 from extension import db, migrate
 from domain.job_match_repository import JobMatchRepository
@@ -26,21 +30,93 @@ from infrastructure.job_match_repository import SqlAlchemyJobMatchRepository
 from application.list_user_matches import ListUserMatches
 from notifications import send_welcome_email
 from email_manager import send_email
-from credential import CloudflareCredential
+from credential import BackofficeCredential, CloudflareCredential
 from html_render import get_login_message, get_signup_nudge_message
+
+_BACKOFFICE_CSP = (
+    "default-src 'none'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'none'"
+)
+_BACKOFFICE_SECRET_ITERATIONS = 600_000
+_BACKOFFICE_SECRET_SALT = b"yourjobfinder-backoffice-session-v1"
+
+
+def _resolve_backoffice_password(explicit: Optional[str]) -> str:
+    raw = explicit if explicit is not None else BackofficeCredential.get_password()
+    if raw is None:
+        return ""
+    return str(raw).strip()
+
+
+def _resolve_backoffice_secret(explicit: Optional[str], password: str) -> str:
+    raw = explicit if explicit is not None else BackofficeCredential.get_secret()
+    if raw is not None and str(raw).strip():
+        return str(raw)
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        _BACKOFFICE_SECRET_SALT,
+        _BACKOFFICE_SECRET_ITERATIONS,
+    ).hex()
+
+
+def _resolve_cookie_secure(explicit: Optional[bool]) -> bool:
+    if explicit is not None:
+        return bool(explicit)
+    raw = os.environ.get("backoffice_cookie_secure")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() not in ("0", "false", "no", "off")
 
 
 def create_app(
     db_uri: Optional[str] = None,
     job_match_repo: Optional[JobMatchRepository] = None,
+    *,
+    backoffice_password: Optional[str] = None,
+    backoffice_secret: Optional[str] = None,
+    backoffice_cookie_secure: Optional[bool] = None,
 ) -> Flask:
     app = Flask(__name__)
     app.config["SQLALCHEMY_DATABASE_URI"] = db_uri or "sqlite:///:memory:"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
     db.init_app(app)
     migrate.init_app(app, db)
-    CORS(app)
+    CORS(app, resources={r"/(?!backoffice).*": {"origins": "*"}})
+
+    password = _resolve_backoffice_password(backoffice_password)
+    app.config["BACKOFFICE_ENABLED"] = bool(password)
+    app.config["BACKOFFICE_PASSWORD"] = password
+    if password:
+        app.config["SECRET_KEY"] = _resolve_backoffice_secret(backoffice_secret, password)
+        app.config["SESSION_COOKIE_NAME"] = "yjf_backoffice_session"
+        app.config["SESSION_COOKIE_HTTPONLY"] = True
+        app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+        app.config["SESSION_COOKIE_PATH"] = "/backoffice"
+        app.config["SESSION_COOKIE_SECURE"] = _resolve_cookie_secure(backoffice_cookie_secure)
+        app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+        app.config["SESSION_REFRESH_EACH_REQUEST"] = False
+
+    app.register_blueprint(create_backoffice_blueprint())
+
+    @app.after_request
+    def _add_backoffice_headers(response):
+        if request.path.startswith("/backoffice"):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Content-Security-Policy"] = _BACKOFFICE_CSP
+        return response
 
     user_manager = UserManager()
     repo = job_match_repo if job_match_repo is not None else SqlAlchemyJobMatchRepository(db)
