@@ -103,6 +103,34 @@ def test_welcome_email_is_on_brand_and_keeps_the_confirm_cta():
     assert "#6366f1" not in out
 
 
+def test_welcome_puts_the_confirm_cta_after_what_powers_matching():
+    out = get_welcome_message("https://api.yourjobfinder.website/confirm/tok")
+
+    powers_at = out.index("What powers matching")
+    cta_at = out.index("Confirm email")
+    how_at = out.index("How it works")
+
+    # The single confirm action sits between the criteria and the explainer.
+    assert powers_at < cta_at < how_at
+    # The filler sections under How it works are gone.
+    assert "Principles and what" not in out
+    assert "Your control" not in out
+
+
+def test_daily_email_is_lean():
+    out = get_html_template(
+        create_job_card(_job(), index=1),
+        "ada@lovelace.dev",
+        "Frontend Developer",
+        "Berlin",
+    )
+
+    assert "Why you got these" not in out
+    # No greeting paragraph between the hero and the first card.
+    assert "A short list" not in out
+    assert "Curated matches" in out
+
+
 def test_action_emails_carry_the_site_cta_and_brand():
     login = get_login_message("https://api.yourjobfinder.website/auth/tok")
     assert 'href="https://api.yourjobfinder.website/auth/tok"' in login

@@ -11,7 +11,6 @@ layout; the brand mark is a small blue "J" tile built from table cells.
 """
 import datetime
 import html
-import random
 import urllib.parse
 from typing import Optional
 
@@ -24,32 +23,18 @@ INK_SUB = "#3B3734"           # --clr-sub
 INK_FAINT = "#8A8582"         # --clr-faint
 SURFACE_BASE = "#FDFBF9"      # --clr-base
 SURFACE_RAISED = "#F9F6F3"    # --clr-raised
-SURFACE_FLOAT = "#F2F0EC"     # --clr-float
 SURFACE_BORDER = "#DBD7D2"    # --clr-border
 SURFACE_MUTED = "#BBB6B2"     # --clr-muted
 NIGHT = "#101631"             # --clr-night
 NIGHT_DEEP = "#06091E"        # --clr-night-deep
-NIGHT_LINE = "#374062"        # --clr-night-line
 NIGHT_SUB = "#B3B7C5"         # --clr-night-sub
 NIGHT_BLUE = "#65A7FA"        # --clr-night-blue
-NIGHT_SHADOW = "#515465"      # rgba(233, 230, 222, .3) over NIGHT
-SUCCESS = "#007F43"           # --clr-success
-DANGER = "#C90019"            # --clr-danger
 
 FONT = "'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 MONO = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace"
 
 SITE_URL = "https://yourjobfinder.website"
 UNSUBSCRIBE_URL = "https://yourjobfinder.website/unsubscribe/process"
-
-# Terse, anti-noise voice: no exclamation marks, no hype.
-greetings = [
-    "Today's matches, filtered against your profile.",
-    "Fresh listings, run against your profile.",
-    "A short list. Only what cleared the bar.",
-    "Your alert found these today.",
-    "Here's what made the cut.",
-]
 
 
 # ── Small HTML helpers ───────────────────────────────────────────────────────
@@ -99,9 +84,9 @@ def _badge(label: str, *, bg: str = BRAND_BLUE, color: str = "#FFFFFF",
 
 def _button(url: str, label: str, *, bg: str = BRAND_BLUE, color: str = "#FFFFFF",
             border: str = INK, shadow: str = INK, padding: str = "11px 18px",
-            font_size: str = "14px") -> str:
+            font_size: str = "14px", align: str = "left") -> str:
     """Flat square button with a hard 4px offset shadow (no blur, no radius)."""
-    return f'''<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
+    return f'''<table role="presentation" align="{align}" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
   <tr>
     <td bgcolor="{shadow}" style="background-color:{shadow}; padding:0 4px 4px 0;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
@@ -134,6 +119,7 @@ def _head(title: str) -> str:
     .sm-px {{ padding-left:20px !important; padding-right:20px !important; }}
     .sm-h1 {{ font-size:28px !important; line-height:1.1 !important; }}
     .sm-stack {{ display:block !important; width:100% !important; padding-left:0 !important; padding-right:0 !important; }}
+    .sm-step {{ height:auto !important; }}
   }}
 </style>
 </head>'''
@@ -176,9 +162,8 @@ def _document(title: str, card_html: str, preheader: str = "") -> str:
 '''
 
 
-def _hero_band(*, badge: str, headline: str, subline: str, cta_html: str = "") -> str:
-    """Night-stage header: brand lockup, badge, white headline, subcopy, CTA."""
-    cta_block = f"{_spacer(24)}{cta_html}" if cta_html else ""
+def _hero_band(*, badge: str, headline: str, subline: str) -> str:
+    """Night-stage header: brand lockup, badge, white headline, subcopy."""
     return f'''<tr>
   <td class="sm-px" bgcolor="{NIGHT}" style="background-color:{NIGHT}; border-bottom:2px solid {INK}; padding:32px 36px 32px 36px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
@@ -189,7 +174,6 @@ def _hero_band(*, badge: str, headline: str, subline: str, cta_html: str = "") -
     </table>
     <h1 class="sm-h1" style="margin:28px 0 12px 0; font-family:{FONT}; font-size:34px; line-height:1.06; font-weight:700; letter-spacing:-0.02em; color:#FFFFFF;">{headline}</h1>
     <p style="margin:0; font-family:{FONT}; font-size:15px; line-height:1.6; color:{NIGHT_SUB};">{subline}</p>
-    {cta_block}
   </td>
 </tr>'''
 
@@ -215,22 +199,6 @@ def _field_grid(fields) -> str:
     return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">{"".join(rows)}</table>'
 
 
-def _bullet_list(items) -> str:
-    """Blue-dot list. Items may contain pre-escaped inline HTML."""
-    rows = []
-    for i, item in enumerate(items):
-        pad = "0" if i == len(items) - 1 else "0 0 9px 0"
-        rows.append(f'''<tr>
-      <td width="16" valign="top" style="width:16px; padding:{pad}; font-family:{FONT}; font-size:14px; line-height:1.5; font-weight:700; color:{BRAND_BLUE};">&bull;</td>
-      <td valign="top" style="padding:{pad}; font-family:{FONT}; font-size:13.5px; line-height:1.55; color:{INK_SUB};">{item}</td>
-    </tr>''')
-    return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">{"".join(rows)}</table>'
-
-
-def _lead_item(lead: str, text: str) -> str:
-    return f'<strong style="color:{INK}; font-weight:600;">{_esc(lead)}</strong> {_esc(text)}'
-
-
 def _step_cards(steps) -> str:
     """Three 'How it works' cards: blue-light number strip, ink border, hard shadow."""
     cells = []
@@ -244,7 +212,7 @@ def _step_cards(steps) -> str:
                 <td align="center" valign="middle" height="50" bgcolor="{BRAND_BLUE_LIGHT}" style="height:50px; background-color:{BRAND_BLUE_LIGHT}; border-bottom:2px solid {INK}; font-family:{MONO}; font-size:21px; line-height:50px; font-weight:700; letter-spacing:0.1em; color:{BRAND_BLUE}; text-align:center;">{_esc(num)}</td>
               </tr>
               <tr>
-                <td height="85" style="height:85px; padding:12px 12px 14px 12px; vertical-align:top;">
+                <td class="sm-step" height="85" style="height:85px; padding:12px 12px 14px 12px; vertical-align:top;">
                   <p style="margin:0 0 4px 0; font-family:{FONT}; font-size:14px; line-height:1.25; font-weight:700; letter-spacing:-0.01em; color:{INK};">{_esc(title)}</p>
                   <p style="margin:0; font-family:{FONT}; font-size:12px; line-height:1.5; color:{INK_SUB};">{_esc(desc)}</p>
                 </td>
@@ -277,24 +245,14 @@ def _site_footer(*, links, note: str = "") -> str:
 
 # ── Welcome / confirmation email ─────────────────────────────────────────────
 def get_welcome_message(confirm_url):
-    """Welcome email: night hero + confirm CTA, then stacked site-style panels."""
-    confirm_cta = _button(
-        confirm_url,
-        "Confirm email \u2197",
-        border=NIGHT_DEEP,
-        shadow=NIGHT_SHADOW,
-        font_size="15px",
-    )
-
+    """Welcome email: night hero, what matching uses, one big confirm CTA, how it works."""
     hero = _hero_band(
         badge="Welcome",
         headline="Monitoring started.",
         subline=(
-            "We now track sources for the role, type and location you specified. "
-            "You'll receive at most one concise email on days a real match appears. "
-            "Silence means nothing low quality filled your inbox."
+            "We now monitor the role, job type and location you picked. "
+            "One email when a job actually fits. No spam."
         ),
-        cta_html=confirm_cta,
     )
 
     powers = f'''<tr>
@@ -306,44 +264,33 @@ def get_welcome_message(confirm_url):
         ("Location", "Your preference"),
         ("Filters", "Recency and source quality"),
     ])}
-    <p style="margin:14px 0 0 0; font-family:{FONT}; font-size:12px; line-height:1.55; color:{INK_FAINT};">Duplicates, expired and obvious low-quality listings never reach you.</p>
+  </td>
+</tr>'''
+
+    confirm_cta = _button(
+        confirm_url,
+        "Confirm email \u2197",
+        padding="15px 30px",
+        font_size="16px",
+        align="center",
+    )
+
+    cta_band = f'''<tr>
+  <td class="sm-px" bgcolor="{BRAND_BLUE_LIGHT}" style="background-color:{BRAND_BLUE_LIGHT}; padding:26px 36px 28px 36px;">
+    <p style="margin:0 0 8px 0; font-family:{FONT}; font-size:10.5px; line-height:1; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:{BRAND_BLUE_DEEP};">One step left</p>
+    <p style="margin:0 0 18px 0; font-family:{FONT}; font-size:20px; line-height:1.25; font-weight:700; letter-spacing:-0.01em; color:{INK};">Confirm your email to start matching.</p>
+    {confirm_cta}
   </td>
 </tr>'''
 
     how = f'''<tr>
   <td class="sm-px" bgcolor="{SURFACE_RAISED}" style="background-color:{SURFACE_RAISED}; padding:28px 31px 18px 31px;">
-    <h2 style="margin:0 0 10px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">How it works</h2>
-    <p style="margin:0 0 18px 0; font-family:{FONT}; font-size:13px; line-height:1.55; color:{INK_SUB};">You set the bar once. Every morning we read the new listings against your profile and send the one that clears it. The rest you never see.</p>
+    <h2 style="margin:0 0 18px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">How it works</h2>
     {_step_cards([
         ("01", "Set your preferences", "Tell us your desired role, skills, location."),
         ("02", "AI finds your matches", "We analyze job postings and compare them to your profile."),
         ("03", "Get your daily email", "Receive jobs daily in your email inbox."),
     ])}
-  </td>
-</tr>'''
-
-    principles = f'''<tr>
-  <td class="sm-px" style="padding:28px 36px 26px 36px;">
-    <h2 style="margin:0 0 16px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">Principles and what's next</h2>
-    {_bullet_list([
-        _lead_item("Signal first:", "We prefer silence over irrelevant noise."),
-        _lead_item("Semantics:", "Contextual role understanding, not blind keyword tallying."),
-        _lead_item("Privacy:", "Data only used to match roles, never sold."),
-        _lead_item("Clean delivery:", "No ads. If nothing fits you get no email."),
-    ])}
-    <p style="margin:14px 0 0 0; font-family:{FONT}; font-size:12px; line-height:1.55; color:{INK_FAINT};">If a strong match appears within ~24h you'll receive your first batch. Quiet means nothing qualified yet.</p>
-  </td>
-</tr>'''
-
-    control = f'''<tr>
-  <td class="sm-px" bgcolor="{SURFACE_RAISED}" style="background-color:{SURFACE_RAISED}; padding:28px 36px 26px 36px;">
-    <h2 style="margin:0 0 16px 0; font-family:{FONT}; font-size:20px; line-height:1.2; font-weight:700; letter-spacing:-0.01em; color:{INK};">Your control</h2>
-    {_bullet_list([
-        _esc("Create another alert later if you need broader or narrower coverage."),
-        _esc("One-click unsubscribe link is in every email."),
-        _esc("Use the site contact form for support (replies aren't monitored)."),
-    ])}
-    <p style="margin:14px 0 0 0; font-family:{FONT}; font-size:12px; line-height:1.55; color:{INK_FAINT};">Tip: keep role wording specific for higher precision.</p>
   </td>
 </tr>'''
 
@@ -361,11 +308,9 @@ def get_welcome_message(confirm_url):
         _rule_row(),
         powers,
         _rule_row(),
+        cta_band,
+        _rule_row(),
         how,
-        _rule_row(),
-        principles,
-        _rule_row(),
-        control,
         footer,
     ])
     return _document(
@@ -451,7 +396,6 @@ def get_html_template(html_content, email, position, location):
         position: Target position string.
         location: Target location string.
     """
-    year = datetime.date.today().year
     position_txt = _esc(position or "your role")
     location_txt = _esc(location or "")
 
@@ -467,33 +411,8 @@ def get_html_template(html_content, email, position, location):
         subline=subline,
     )
 
-    intro = f'''<tr>
-  <td class="sm-px" style="padding:24px 36px 4px 36px;">
-    <p style="margin:0; font-family:{FONT}; font-size:15.5px; line-height:1.6; color:{INK_SUB};">{random.choice(greetings)}</p>
-  </td>
-</tr>'''
-
     cards = f'''<tr>
-  <td class="sm-px" style="padding:18px 36px 2px 36px;">{html_content}</td>
-</tr>'''
-
-    tips = f'''<tr>
-  <td class="sm-px" style="padding:4px 36px 28px 36px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
-      <tr>
-        <td bgcolor="{INK}" style="background-color:{INK}; padding:0 4px 4px 0;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{BRAND_BLUE_LIGHT}" style="width:100%; background-color:{BRAND_BLUE_LIGHT}; border:2px solid {INK}; border-collapse:separate;">
-            <tr>
-              <td style="padding:16px 18px 17px 18px;">
-                <p style="margin:0 0 6px 0; font-family:{FONT}; font-size:10.5px; line-height:1; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:{BRAND_BLUE_DEEP};">Why you got these</p>
-                <p style="margin:0; font-family:{FONT}; font-size:12.5px; line-height:1.55; color:{INK_SUB};">Matched on role semantics, location, recency and source quality. Tune further by creating an additional alert with narrower scope.</p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </td>
+  <td class="sm-px" style="padding:24px 36px 2px 36px;">{html_content}</td>
 </tr>'''
 
     unsub_query = urllib.parse.urlencode({
@@ -511,7 +430,7 @@ def get_html_template(html_content, email, position, location):
         note=f"Sent to {_esc(email or '')}.",
     )
 
-    inner = "\n".join([hero, intro, cards, tips, footer])
+    inner = "\n".join([hero, cards, footer])
     return _document(
         "Your job matches \u00b7 Your Job Finder",
         _framed_card(inner),
