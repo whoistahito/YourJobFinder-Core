@@ -295,3 +295,10 @@ class UserEmailManager:
     def is_sent(self, email, job_url, position, location):
         return SentEmail.query.filter_by(email=email, job_url=job_url, position=position,
                                          location=location).count() > 0
+
+    def get_sent_urls(self, email, position, location):
+        """All SentEmail job URLs for one Search Profile triple, in one query."""
+        rows = (db.session.query(SentEmail.job_url)
+                .filter_by(email=email, position=position, location=location)
+                .all())
+        return frozenset(url for (url,) in rows)

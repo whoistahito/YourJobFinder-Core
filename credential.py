@@ -42,6 +42,14 @@ class CloudflareCredential:
         return os.environ.get("cloudflare_browser_token")
 
     @staticmethod
+    def get_browser_rendering_base_url():
+        # Optional override for local integration tests; production uses Cloudflare.
+        return os.environ.get(
+            "cloudflare_browser_rendering_base_url",
+            "https://api.cloudflare.com/client/v4",
+        )
+
+    @staticmethod
     def get_welcome_from():
         return os.environ.get("cloudflare_email_welcome_from", "welcome@yourjobfinder.website")
 

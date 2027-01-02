@@ -3,14 +3,15 @@
 ## Big picture (what runs)
 - Two entrypoints:
   - **API**: `app.py` (Flask, built by `infrastructure/app_factory.py`). Public routes: `POST/DELETE /user`, `POST /login`, `GET /auth/<token>`, `POST /auth/logout`, `GET /confirm/<token>`, `GET /users/_health/matches`, `GET /`. Session-gated Account dashboard routes: `GET /account`, `GET/PATCH /users/<id>/profile`, `GET /users/<id>/matches`, `PATCH /users/<id>/matches/<int:match_id>`, `PATCH /users/<id>/settings`, `POST /users/<id>/resend-confirmation`. Sends the confirmation email in-request on signup.
-  - **Scheduled job**: `main.py` is a **one-shot** pass that scrapes, matches, and emails each eligible Search Profile (confirmed, active, not Digest-paused), then exits. A platform scheduler (Coolify Scheduled Task → `python main.py`, daily) drives the cadence; it is no longer a resident loop. The pipeline lives in `notifications.py`.
+  - **Scheduled job**: `main.py` is a **one-shot** pass that scrapes, matches, and emails each eligible Search Profile (confirmed, active, not Digest-paused), then exits. A platform scheduler (Coolify Scheduled Task → `python main.py`, daily) drives the cadence; it is no longer a resident loop. Email/adapters and single-profile `notify_user()` live in `notifications.py`; the parallel daily orchestrator lives in `application/daily_digest.py`.
 - DB is **Flask-SQLAlchemy** (`extension.py`) with migrations via **Flask-Migrate/Alembic** (`migrations/`).
 
 ## Repo map (start here)
 - `app.py`: production entrypoint; calls `infrastructure/app_factory.create_app()` with the DB URI (gunicorn targets `app:app`).
 - `infrastructure/app_factory.py`: app factory; configures the CORS allowlist, cookie security, session helpers, backoffice blueprint, write-origin guard, and all public plus session-gated Account dashboard routes.
 - `main.py`: one-shot scheduled-job entrypoint — wraps `notifications.notify_all_confirmed_users()` in `app.app_context()` and exits.
-- `notifications.py`: the notification pipeline (`send_welcome_email`, `notify_jobs`, `notify_user`, `notify_all_confirmed_users`, backoffice test senders). No `app` import / no `app_context()` wrapping; callers supply the context (the Flask request for the signup welcome email; `main.py` for the daily batch).
+- `application/daily_digest.py`: `DailyDigestPipeline` + `ProfileTask`/`ProfileOutcome` + matcher helpers. Runs one paced search producer, a bounded profile pool, and a shared bounded matcher pool; workers do no DB access, so the main thread snapshots profiles and persists outcomes.
+- `notifications.py`: email composition/sending (`send_welcome_email`, `notify_jobs`), direct single-profile `notify_user()`, the daily entrypoint `notify_all_confirmed_users()` (snapshots eligible profiles, runs `DailyDigestPipeline`, persists outcomes), and backoffice test senders. No `app` import / no `app_context()` wrapping; callers supply the context (the Flask request for the signup welcome email; `main.py` for the daily batch).
 - `db/models.py`: `User` (+ `digest_paused`, `Skill`/`Experience`/`Education`), `SentEmail` (composite PK unchanged), `UserSession`, `SearchProfileAlias`.
 - `db/database_service.py`: thin managers (`UserManager`, `SessionManager`, `UserEmailManager`) around SQLAlchemy queries/commits, plus session token hashing, profile alias resolution, SentEmail re-keying.
 - `domain/matched_job.py`: frozen `MatchedJob` entity (`status` defaults to `new`, valid `new|saved|archived`; `score` is 0-100 or `None`).
@@ -26,18 +27,24 @@
 - `html_render.py`: HTML-heavy templates (welcome email, login nudge, daily Digest cards). Digest unsubscribe href uses the `unsubscribe_url` override when set, else `?sub=<user_id>` when a profile id is passed, else the legacy `email`/`position`/`location` query.
 
 ## File notes
-### `main.py` / `notifications.py`
+### `main.py` / `notifications.py` / `application/daily_digest.py`
 - `main.py` is the **one-shot** scheduled-job entrypoint: `with app.app_context(): notify_all_confirmed_users()`, then exits. Run it on a schedule (Coolify Scheduled Task), not as a resident process.
 - Confirmation emails are **event-driven**: `send_welcome_email(user, *, raise_on_error=False)` is called from the `POST /user` handler (`app_factory.py`) right after the user row commits; the resend-confirmation route calls it with `raise_on_error=True` so failures can return 500. No polling, no `is_new` sweep.
 - Digest eligibility: `UserManager.get_notified_users()` returns profiles matching `is_confirmed=True, is_active=True, digest_paused=False` (confirmed AND not Admin-paused AND not Digest-paused). Admin pause (`is_active`) and per-profile user Digest pause (`digest_paused`) are independent; admin reactivation does not clear `digest_paused`.
-- `JOB_MATCH_THRESHOLD = 0.35` (in `notifications.py`) — jobs scoring below this are silently skipped. Set to `0.0` to disable filtering.
+- `JOB_MATCH_THRESHOLD = 0.35` (defined in `application/daily_digest.py`, re-exported by `notifications.py`) — jobs scoring below this are silently skipped. Set to `0.0` to disable filtering.
 - Helper `get_user_profile(user) -> Optional[UserProfile]`: returns `None` when the profile has no skill, experience, or education rows; otherwise converts the SQLAlchemy relations into a `UserProfile` (skills → `skills`, experiences → `experiences`, educations → `qualifications`).
-- Notification pipeline (`notify_user()`):
+- Single-profile path (`notify_user(user, jobs_cache=None)`, used by tests/direct callers):
   1. Direct guard at entry: skip unconfirmed, Admin-paused, or Digest-paused profiles before scraping.
   2. `find_jobs(...)`: both scrapers return the unified `JobPostingModel`; Google results first, then LinkedIn appended, deduped by link per run (`_dedupe_by_link`). Cross-run dedupe is DB-backed via `SentEmail`.
   3. Build `UserProfile` once (only if `get_user_profile(user)` is not `None`).
   4. For each job: skip if already sent; if user has a profile **and** the job has a `description`, call `match()` and skip if score < threshold; fail-open on matcher errors.
   5. Send first, then record each sent job: `notify_jobs(..., user_id=user.id)` (keyword-only `user_id`), then `UserEmailManager.add_sent_email(...)` and `MatchedJob` (status `new`) via the repository.
+- Daily batch path (`notify_all_confirmed_users()` → `DailyDigestPipeline.run()`):
+  1. Main thread loads `UserManager.get_notified_users()`, snapshots each eligible profile into an immutable `ProfileTask` (including its `UserProfile` and preloaded `SentEmail` URLs via `UserEmailManager.get_sent_urls()`), and keeps all DB work on the main thread.
+  2. A single search-producer thread groups profiles by `(position, location, country_code)` and calls `find_jobs()` once per unique search. The Google scraper's process-wide 60s throttle paces this producer; profiles sharing a search reuse the result.
+  3. As each search returns, its profiles are submitted to a bounded profile pool (`DIGEST_PROFILE_WORKERS`, default 4). Each worker filters already-sent URLs, matches through one shared matcher pool (`JOB_MATCH_WORKERS`, default 4, capped at 16 total across all profiles), calls `notify_jobs(...)`, and returns a `ProfileOutcome`.
+  4. The main thread persists each outcome as it completes (`SentEmail` + `MatchedJob`) and logs per-profile/total durations. Search, profile, and matcher pools are shut down before return. One profile/search failure is caught and logged without blocking the rest.
+  5. Operational sizing: the Google pace (60s × number of distinct active search keys) is the hard floor; matching/emailing overlap that wait. Size the Coolify scheduled-task timeout above that estimate with headroom (e.g. 3600s), not just above the old 300/900s values. The start log prints profile count, unique search count, and worker counts.
 
 ### Account dashboard, sessions, and profile edits (`infrastructure/app_factory.py`, `db/database_service.py`)
 - **Signup**: `POST /user` creates a Search Profile (Account = all `users` rows sharing one lowercased email). It returns 201 `{"message": "User added successfully!"}` for new and duplicate submissions; no session cookie and no `user_id` in the response. The welcome/confirmation email is sent only for a newly created row.
@@ -82,19 +89,19 @@
 - **Magic-link sign-in**: `GET /auth/<token>` → `UserManager.consume_login_token(token)` (single use) → creates session for the profile's email, redirects to `${FRONTEND_BASE}/dashboard/<user.id>` and sets the cookie; invalid token redirects to `${FRONTEND_BASE}/login?state=expired`.
 - **Account dashboard read/edit**: session cookie → `SessionManager.get_session` (hashes token) → lowercased email ownership check across `users` rows → `GET /account`, `GET/PATCH /users/<id>/profile`, `GET /users/<id>/matches`, `PATCH /users/<id>/matches/<int:match_id>`, `PATCH /users/<id>/settings`, `POST /users/<id>/resend-confirmation`. Missing/invalid session = 401; unknown/unowned profile = 404.
 - **Unsubscribe**: `DELETE /user` with `user_id` or legacy triple → `resolve_profile` (live first, then alias) → `repo.delete_for_user` → `UserManager.delete_profile` (children + aliases cascade) → if no profiles remain for the email, `SessionManager.delete_sessions_for_email`. `SentEmail` rows are kept. Always 200 for valid bodies.
-- **Scheduled daily notify**: `python main.py` → `notify_all_confirmed_users()` → `UserManager.get_notified_users()` (confirmed AND active AND not digest_paused) → for each eligible profile → `notify_user(user)`:
-  1. Direct guard re-checks confirmed, `is_active`, and not `digest_paused`.
-  2. `find_jobs(...)`: `scrape_google(position, location, 10)` + `scrape_linkedin(position, location, 10)` (both → unified `JobPostingModel`) merged, deduped by link per run.
-  3. Build `UserProfile` from user's skills/experiences/educations (skipped if profile is empty).
-  4. Per job: skip if `UserEmailManager.is_sent(...)` → optionally call `job_matching.match(description, profile)` → skip if score < `JOB_MATCH_THRESHOLD`.
-  5. `notify_jobs(..., user_id=user.id)` → `create_job_card(job)` × N → `get_html_template(..., user_id=user.id)` (unsubscribe link `?sub=<profile_id>`) → `send_email(...)`.
-  6. After send: `UserEmailManager.add_sent_email(...)` + `MatchedJob` (status `new`) saved for each sent job.
+- **Scheduled daily notify**: `python main.py` → `notify_all_confirmed_users()` → `UserManager.get_notified_users()` (confirmed AND active AND not digest_paused) → main thread snapshots `ProfileTask`s with preloaded sent URLs → `DailyDigestPipeline` runs a single paced search producer (one `find_jobs(...)` per unique `(position, location, country_code)`), a bounded profile pool, and one shared bounded matcher pool:
+  1. Search producer calls `find_jobs(...)`: `scrape_google(position, location, 10)` + `scrape_linkedin(position, location, 10)` (both → unified `JobPostingModel`) merged/deduped; Google's global 60s throttle paces this thread.
+  2. Each profile worker filters preloaded sent URLs, builds the profile from its snapshot, and submits matchable jobs (description present, profile non-empty) to the shared matcher pool; failures fail-open.
+  3. `notify_jobs(..., user_id=user.id)` → `create_job_card(job)` × N → `get_html_template(..., user_id=user.id)` (unsubscribe link `?sub=<profile_id>`) → `send_email(...)`.
+  4. Main thread receives each `ProfileOutcome` and writes `SentEmail` + `MatchedJob` (status `new`); workers never touch the DB.
 
 ## Configuration / env vars (see `credential.py`)
 - DB: `db_host`, `db_port`, `db_name`, `db_username`, `db_password` (`credential.get_db_uri()` builds the URI). In prod `db_host=ssh-tunnel` — the app connects to the **autossh sidecar** (`docker-compose.yml`), which forwards to the remote Postgres. The app has no SSH code; the sidecar's tunnel is configured via `SSH_HOST`, `SSH_USER`, `SSH_PORT`, `SSH_DB_HOST`, `SSH_DB_PORT`. The private key is **not** an env var — it lives on the backend host at `/data/jobfinder/id_ed25519` (chmod 600) and is mounted read-only into the sidecar as `/keys` (a **directory** mount; override the host dir with `SSH_KEY_DIR`). Env-injected keys were abandoned: Coolify truncates long env values and flattens multi-line ones, and its single-*file* bind mounts are created as directories — only a directory mount is reliable. The matching public key is in the DB server's root `authorized_keys`.
 - Cloudflare (single `CloudflareCredential` in `credential.py`): `cloudflare_email_token`, `cloudflare_account_id` (**required** — its hardcoded fallback was removed, set `CLOUDFLARE_ACCOUNT_ID` in Coolify), `cloudflare_browser_token` (**required**, Browser Rendering for LinkedIn), `cloudflare_email_welcome_from`, `cloudflare_email_notification_from`. `docker-compose.yml` maps them from `CLOUDFLARE_*` Coolify vars.
 - Scraper API: `google_scraper_url`, `google_scraper_token`.
 - Job Matcher API: `job_matcher_url`, `job_matcher_token`, `extractor_model`, `judge_model`.
+- Digest concurrency: `DIGEST_PROFILE_WORKERS` (default 4, max 16) and `JOB_MATCH_WORKERS` (default 4, max 16), mapped through `docker-compose.yml`; worker threads share one matcher pool.
+- Cloudflare Browser Rendering: `cloudflare_browser_rendering_base_url` is an optional local/test override for the Browser Rendering API base URL; it defaults to `https://api.cloudflare.com/client/v4`.
 - Account dashboard/session (all optional, in-code defaults, no new required env vars): `FRONTEND_BASE_URL` default `https://yourjobfinder.website` (frontend redirect base); `FRONTEND_ORIGINS` comma-separated allowlist default `https://yourjobfinder.website,https://www.yourjobfinder.website` (CORS with `supports_credentials=True`); `user_cookie_secure` default true. `create_app` also accepts `frontend_base`, `frontend_origins`, and `user_cookie_secure` overrides for tests.
 
 ## Project-specific conventions / gotchas
@@ -114,7 +121,9 @@
 - Migration head is `l2m3n4o5p6q7` (`migrations/versions/l2m3n4o5p6q7_add_account_dashboard_schema.py`, revises `k1l2m3n4o5p6`): adds `users.digest_paused`, `job_matches.status`, `user_sessions`, and `search_profile_aliases`.
 - Common commands:
   - `uv venv && uv sync`
+  - Tests include local-HTTP integration tests for the daily Digest pipeline: `pytest -o addopts="" -q tests/integration/test_daily_digest_integration.py` (local stub servers stand in for Google scraper, Cloudflare Browser Rendering, and matcher; Cloudflare email SDK is recorded in-memory).
   - Run API locally: `uv run python app.py` (Flask dev server on `:5000`)
   - Run the daily job once (unbuffered logs): `uv run python -u main.py`
+  - Coolify scheduled task sizing: Google pacing gives a minimum wall time of ~60s × distinct active search keys; matching/emailing now overlap that pace. Set the Coolify task timeout comfortably above that (e.g. 3600s) and remember a task timeout that fires leaves the remote `docker exec` command running while Coolify marks the run failed.
   - Apply migrations: `uv run flask db upgrade`
 - Deployment: Docker (`Dockerfile` + `docker-compose.yml`) on Coolify. The `web` service runs `gunicorn app:app -c gunicorn_config.py` (binds `0.0.0.0:8080`); a `migrate` service applies migrations on each deploy; the daily `python main.py` runs via a Coolify Scheduled Task. See `credential.py` and `docker-compose.yml` for env vars; dashboard env vars are optional (`FRONTEND_BASE_URL`, `FRONTEND_ORIGINS`, `user_cookie_secure`).

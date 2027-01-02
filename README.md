@@ -138,12 +138,16 @@ Digest emails link to the unsubscribe endpoint with `?sub=<profile_id>`; legacy 
 ## How It Works
 
 1. Users create an Account by signing up with an email and one or more Search Profiles through the API or frontend
-2. A daily one-shot scheduled scan processes each eligible Search Profile (confirmed, not Admin-paused, not Digest-paused)
+2. A daily one-shot scheduled scan processes each eligible Search Profile (confirmed, not Admin-paused, not Digest-paused). Unique searches are scraped in one paced producer (Google requires 60s between requests) while matching and emailing for completed profiles overlap with later searches in bounded worker pools
 3. Job listings are scraped from Google Jobs and LinkedIn and filtered for relevance, with the matching API scoring jobs against skills, experience, and education when provided
 4. New, relevant jobs become Matches and are formatted into HTML email cards
 5. Users receive the daily Digest with their new Matches
 6. Users can sign in with a magic link to manage Search Profiles, Matches (New, Saved, Archived), and Digest pause
 7. `SentEmail` tracks which jobs were sent per email, role, and location to prevent duplicates
+
+### Scheduled scan sizing
+
+The external Google scraper is globally paced at 60s between requests, so a run has a hard floor of roughly `60s × distinct active search profiles`. The daily scan overlaps matching and email sending for completed profiles with the next profile's search wait, and shares one bounded matcher pool across profiles (`JOB_MATCH_WORKERS`, default 4; `DIGEST_PROFILE_WORKERS`, default 4). Set the scheduler's task timeout comfortably above that estimate (for example 3600s on Coolify) rather than just above the old fixed values.
 
 ## Contributing
 

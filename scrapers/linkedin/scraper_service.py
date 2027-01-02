@@ -34,7 +34,8 @@ def _render_search_html(url: str) -> str:
         raise Exception("cloudflare_account_id is not set")
     if not token:
         raise Exception("cloudflare_browser_token is not set")
-    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/browser-rendering/content"
+    base_url = CloudflareCredential.get_browser_rendering_base_url().rstrip("/")
+    endpoint = f"{base_url}/accounts/{account_id}/browser-rendering/content"
 
     headers = {
         "Authorization": f"Bearer {token}",

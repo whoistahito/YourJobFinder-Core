@@ -25,6 +25,8 @@ x-app-env: &app-env
   job_matcher_token: ${JOB_MATCHER_TOKEN:-}
   extractor_model: ${EXTRACTOR_MODEL:-glm-5.3-flash}
   judge_model: ${JUDGE_MODEL:-glm-5.3-flash}
+  JOB_MATCH_WORKERS: ${JOB_MATCH_WORKERS:-4}
+  DIGEST_PROFILE_WORKERS: ${DIGEST_PROFILE_WORKERS:-4}
   backoffice_password: ${BACKOFFICE_PASSWORD:-}
   backoffice_secret: ${BACKOFFICE_SECRET:-}
 

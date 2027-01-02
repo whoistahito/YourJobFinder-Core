@@ -5,12 +5,22 @@ context (a Flask request for the per-signup welcome email; main.py's one-shot
 for the daily batch). That keeps this importable from app_factory without a
 circular import.
 """
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+from application.daily_digest import (
+    DEFAULT_JOB_MATCH_WORKERS,
+    JOB_MATCH_THRESHOLD,
+    DailyDigestPipeline,
+    ProfileOutcome,
+    ProfileTask,
+    job_match_workers_from_env,
+    match_jobs_concurrently,
+    profile_workers_from_env,
+    select_matches_from_scores,
+)
 from db.database_service import UserManager, UserEmailManager
 from email_manager import send_email
 from credential import CloudflareCredential
@@ -27,8 +37,6 @@ from extension import db
 
 logger = create_logger("notifications")
 
-JOB_MATCH_THRESHOLD = 0.35
-DEFAULT_JOB_MATCH_WORKERS = 4
 WELCOME_SUBJECT = "Confirm your email · Your Job Finder"
 TEST_EMAIL_PLACEHOLDER_URL = "https://yourjobfinder.website/#test-email"
 TEST_SAMPLE_POSITION = "Senior Backend Engineer"
@@ -37,12 +45,12 @@ TEST_SAMPLE_LOCATION = "Berlin, Germany"
 
 def _job_match_workers() -> int:
     """Bounded matcher concurrency (env override, default 4)."""
-    raw = os.environ.get("JOB_MATCH_WORKERS")
-    try:
-        value = int(raw) if raw else DEFAULT_JOB_MATCH_WORKERS
-    except ValueError:
-        value = DEFAULT_JOB_MATCH_WORKERS
-    return max(1, min(16, value))
+    return job_match_workers_from_env()
+
+
+def _profile_workers() -> int:
+    """Bounded profile concurrency (env override, default 4)."""
+    return profile_workers_from_env()
 
 
 def send_welcome_email(user, *, raise_on_error=False) -> None:
@@ -226,23 +234,87 @@ def notify_jobs(
     )
 
 
+def _build_profile_task(user) -> Optional[ProfileTask]:
+    """Snapshot an ORM User into an immutable, thread-safe pipeline task."""
+    digest_paused = bool(getattr(user, "digest_paused", False))
+    if not user.is_confirmed or not user.is_active or digest_paused:
+        logger.info(
+            f"Skipping notify_user for {user.email}: "
+            f"confirmed={bool(user.is_confirmed)}, active={bool(user.is_active)}, "
+            f"digest_paused={digest_paused}"
+        )
+        return None
+    return ProfileTask(
+        user_id=user.id,
+        email=user.email,
+        position=user.position,
+        location=user.location,
+        job_type=user.job_type,
+        country_code=getattr(user, "country_code", None),
+        profile=get_user_profile(user),
+        sent_urls=UserEmailManager().get_sent_urls(
+            user.email, user.position, user.location
+        ),
+    )
+
+
+def _persist_profile_outcome(outcome: ProfileOutcome, job_match_repo) -> None:
+    """Record a sent Digest on the caller's/main thread."""
+    task = outcome.task
+    for job, score_value in outcome.matched:
+        UserEmailManager().add_sent_email(
+            task.email, job.link, task.position, task.location
+        )
+        job_match_repo.save(MatchedJob(
+            id=None, user_id=task.user_id, title=job.title, company=job.company,
+            location=job.location, job_url=job.link, date_posted=job.date_posted,
+            score=score_value, created_at=datetime.now(timezone.utc),
+        ))
+
+
 def notify_all_confirmed_users() -> None:
-    """One pass over every confirmed, active user. Caller supplies the app context."""
+    """One pass over every confirmed, active user. Caller supplies the app context.
+
+    Profile preparation and persistence stay on this thread (one DB session);
+    paced search prefetching, matching and email sending run through the
+    bounded DailyDigestPipeline so profiles overlap instead of queueing behind
+    each other's 60s Google throttle waits.
+    """
     started = time.monotonic()
     users = UserManager().get_notified_users()
-    # Per-run cache: users with identical search criteria share scrape results
-    # instead of paying the Google 60s throttle + browser renders once each.
-    jobs_cache: dict = {}
+    tasks: list[ProfileTask] = []
     for user in users:
-        user_started = time.monotonic()
         try:
-            notify_user(user, jobs_cache=jobs_cache)
+            task = _build_profile_task(user)
         except Exception as e:
-            logger.exception(f"notify_user failed for {user.email}: {e}")
-        finally:
-            logger.info(
-                f"notify_user finished for {user.email} in {time.monotonic() - user_started:.1f}s"
-            )
+            logger.exception(f"Preparing digest profile failed for {user.email}: {e}")
+            continue
+        if task is not None:
+            tasks.append(task)
+
+    unique_searches = len({task.search_key for task in tasks})
+    profile_workers = _profile_workers()
+    match_workers = _job_match_workers()
+    logger.info(
+        f"notify_all_confirmed_users starting: {len(tasks)} profile(s), "
+        f"{unique_searches} unique search(es), profile_workers={profile_workers}, "
+        f"match_workers={match_workers}"
+    )
+
+    job_match_repo = SqlAlchemyJobMatchRepository(db)
+
+    def persist(outcome: ProfileOutcome) -> None:
+        _persist_profile_outcome(outcome, job_match_repo)
+
+    pipeline = DailyDigestPipeline(
+        find_jobs=find_jobs,
+        match_fn=match,
+        notify_jobs=notify_jobs,
+        match_workers=match_workers,
+        profile_workers=profile_workers,
+        threshold=JOB_MATCH_THRESHOLD,
+    )
+    pipeline.run(tasks, on_outcome=persist)
     logger.info(
         f"notify_all_confirmed_users processed {len(users)} confirmed active user(s) "
         f"in {time.monotonic() - started:.1f}s"
@@ -250,32 +322,13 @@ def notify_all_confirmed_users() -> None:
 
 
 def _match_jobs_concurrently(candidates, user_profile) -> dict:
-    """Score matchable jobs in parallel, preserving fail-open semantics.
-
-    Returns {candidate_index: float | Exception}. Only jobs with a description
-    and a non-empty user profile are submitted.
-    """
-    if not user_profile:
-        return {}
-    matchable = [(i, job) for i, job in enumerate(candidates) if job.description]
-    if not matchable:
-        return {}
-
-    results: dict = {}
-    workers = min(_job_match_workers(), len(matchable))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {
-            pool.submit(match, job.description, user_profile): (i, job)
-            for i, job in matchable
-        }
-        for future in futures:
-            i, job = futures[future]
-            try:
-                logger.info(f"Matching: {job.title}")
-                results[i] = future.result()
-            except Exception as e:
-                results[i] = e
-    return results
+    """Score matchable jobs in parallel (single-profile compatibility helper)."""
+    return match_jobs_concurrently(
+        candidates,
+        user_profile,
+        match_fn=match,
+        workers=_job_match_workers(),
+    )
 
 
 def notify_user(user, jobs_cache: Optional[dict] = None):
@@ -307,30 +360,9 @@ def notify_user(user, jobs_cache: Optional[dict] = None):
     ]
     scores = _match_jobs_concurrently(candidates, user_profile)
 
-    matched = []  # (job, score_value) — persisted only after the email is sent
-    for i, job in enumerate(candidates):
-        # job matching if user has profile and job has description
-        score_value = None
-        if i in scores:
-            result = scores[i]
-            if isinstance(result, Exception):
-                logger.exception(
-                    f"Job matching failed for '{job.title}': {result} — including job anyway"
-                )
-            elif result < JOB_MATCH_THRESHOLD:
-                logger.info(
-                    f"Skipping '{job.title}' for {user.email} "
-                    f"— match score {result:.2f} < threshold {JOB_MATCH_THRESHOLD}"
-                )
-                continue
-            else:
-                logger.info(
-                    f"'{job.title}' passed match filter for {user.email} "
-                    f"— score {result:.2f}"
-                )
-                score_value = int(round(result * 100))
-
-        matched.append((job, score_value))
+    matched = select_matches_from_scores(
+        candidates, scores, threshold=JOB_MATCH_THRESHOLD, email=user.email
+    )
 
     if not matched:
         return
